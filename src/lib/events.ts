@@ -110,6 +110,7 @@ export async function listEvents(user: MaybeSessionUser, options: { from?: Date;
   return db.select({
     id: events.id, title: events.title, description: events.description, kind: events.kind,
     startsAt: events.startsAt, endsAt: events.endsAt, location: events.location,
+    teacherName: events.teacherName,
     capacity: events.capacity, reminderHours: events.reminderHours, createdBy: events.createdBy,
     provinceId: events.provinceId, countyId: events.countyId,
     province: provinces.name, county: counties.name, creatorName: users.fullName,

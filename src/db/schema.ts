@@ -709,6 +709,8 @@ export const events = pgTable("events", {
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
   endsAt: timestamp("ends_at", { withTimezone: true }),
   location: varchar("location", { length: 160 }),
+  // الحاقیهٔ ۲.۳۰.۱ — نام استاد/مدرس رویداد؛ اختیاری و برای رویدادهای قبلی NULL.
+  teacherName: varchar("teacher_name", { length: 120 }),
   provinceId: integer("province_id").references(() => provinces.id, { onDelete: "set null" }),
   countyId: integer("county_id").references(() => counties.id, { onDelete: "set null" }),
   capacity: integer("capacity"),

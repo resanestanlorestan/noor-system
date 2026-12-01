@@ -235,3 +235,37 @@ describe("چرخه عمر دعوت‌نامه و رویداد", () => {
     expect((await db.select().from(s.eventParticipants).where(eq(s.eventParticipants.eventId, event.id))).length).toBe(0);
   });
 });
+
+// الحاقیهٔ ۲.۳۰.۱ — فیلد «نام استاد» رویداد: ذخیره، ویرایش و سازگاری با رویدادهای بدون استاد
+describe("نام استاد رویداد", () => {
+  it("ثبت رویداد با نام استاد و مشاهده در فهرست", async () => {
+    await loginAs("prov");
+    const url = await redirectOf(() => createEventAction({}, form({
+      title: "کارگاه تجوید با استاد", kind: "workshop", startsAt: localInput(ahead(72)),
+      location: "سالن اجلاس", teacherName: "استاد محمدی", reminderHours: "48", description: "",
+    })));
+    const id = new URL(url, "http://feature.local").searchParams.get("created")!;
+    const [row] = await db.select().from(s.events).where(eq(s.events.id, id));
+    expect(row.teacherName).toBe("استاد محمدی");
+    const listed = await listEvents({ id: "x", role: "province_admin", effectiveRole: "province_admin", provinceId: (await featureSeed()).tehranProvinceId, countyId: null } as never);
+    expect(listed.find((item) => item.id === id)?.teacherName).toBe("استاد محمدی");
+    await deleteEventAction({}, form({ eventId: id }));
+  });
+
+  it("رویداد بدون نام استاد — بدون خطا و با NULL (سازگاری رویدادهای قبلی)", async () => {
+    const event = await makeEvent({ creator: "prov" });
+    expect(event.teacherName).toBeNull();
+    await deleteEventAction({}, form({ eventId: event.id }));
+  });
+
+  it("ویرایش نام استاد و پاک‌کردن آن", async () => {
+    const event = await makeEvent({ creator: "prov" });
+    await updateEventAction({}, form({ eventId: event.id, title: event.title, startsAt: localInput(event.startsAt), reminderHours: "48", capacity: "", location: "سالن اجلاس", description: "", teacherName: "استاد رضایی" }));
+    let [row] = await db.select().from(s.events).where(eq(s.events.id, event.id));
+    expect(row.teacherName).toBe("استاد رضایی");
+    await updateEventAction({}, form({ eventId: event.id, title: event.title, startsAt: localInput(event.startsAt), reminderHours: "48", capacity: "", location: "سالن اجلاس", description: "", teacherName: "" }));
+    [row] = await db.select().from(s.events).where(eq(s.events.id, event.id));
+    expect(row.teacherName).toBeNull();
+    await deleteEventAction({}, form({ eventId: event.id }));
+  });
+});

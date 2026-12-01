@@ -35,6 +35,8 @@ export async function createEventAction(_state: EventActionState, data: FormData
   const description = String(data.get("description") || "").trim();
   const kind = eventKind(String(data.get("kind") || ""));
   const location = String(data.get("location") || "").trim();
+  // الحاقیهٔ ۲.۳۰.۱ — نام استاد رویداد؛ اختیاری، حداکثر ۱۲۰ نویسه.
+  const teacherName = String(data.get("teacherName") || "").trim().slice(0, 120);
   const capacity = Number(data.get("capacity") || 0);
   const reminderHours = Number(data.get("reminderHours") || 48);
   const startsAt = parseStart(String(data.get("startsAt") || ""));
@@ -71,7 +73,7 @@ export async function createEventAction(_state: EventActionState, data: FormData
 
   const [row] = await db.insert(events).values({
     title, description: description || null, kind, startsAt,
-    endsAt: endsAt ?? null, location: location || null,
+    endsAt: endsAt ?? null, location: location || null, teacherName: teacherName || null,
     provinceId, countyId, capacity: capacity || null,
     reminderHours, createdBy: actor.id,
   }).returning();
@@ -86,6 +88,8 @@ export async function updateEventAction(_state: EventActionState, data: FormData
   const title = String(data.get("title") || "").trim();
   const description = String(data.get("description") || "").trim();
   const location = String(data.get("location") || "").trim();
+  // الحاقیهٔ ۲.۳۰.۱ — نام استاد رویداد؛ اختیاری، حداکثر ۱۲۰ نویسه.
+  const teacherName = String(data.get("teacherName") || "").trim().slice(0, 120);
   const capacity = Number(data.get("capacity") || 0);
   const reminderHours = Number(data.get("reminderHours") || 48);
   const startsAt = parseStart(String(data.get("startsAt") || ""));
@@ -97,7 +101,7 @@ export async function updateEventAction(_state: EventActionState, data: FormData
   const [row] = await db.select({ id: events.id }).from(events).where(and(eq(events.id, id), scope)).limit(1);
   if (!row) return { error: "رویداد در محدوده شما یافت نشد." };
   await db.update(events).set({
-    title, description: description || null, location: location || null,
+    title, description: description || null, location: location || null, teacherName: teacherName || null,
     startsAt, capacity: capacity || null, reminderHours, updatedAt: new Date(),
   }).where(eq(events.id, id));
   await audit(actor.id, "update_event", "event", id, `start=${startsAt.toISOString()};reminderHours=${reminderHours}`);

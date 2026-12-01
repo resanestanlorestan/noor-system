@@ -173,7 +173,9 @@ try {{
     $o['zip_standalone_version'] = is_array($spj) ? ($spj['version'] ?? '?') : '?';
     $tpj = json_decode((string)$zip->getFromName('noor-system/package.json'), true);
     $o['zip_top_version'] = is_array($tpj) ? ($tpj['version'] ?? '?') : '?';
-    if (!($o['zip_migrate_0034_sql'] && $o['zip_migrate_0034_js'] && $o['zip_schema_staff'] && $o['zip_perm_union'] && $o['zip_attach_action'] && $o['zip_attach_form'] && $o['zip_scope_hybrid'] && $o['zip_auth_form_preserve'] && $o['zip_auth_field_markers'] && $o['zip_build_id'] && $o['zip_standalone_version'] === '{VERSION}' && $o['zip_top_version'] === '{VERSION}')) throw new Exception('patch gate fail');
+    // پچ تفاوتی‌محور است: فایل‌های ۲.۲۹/۲.۲۸ تغییرنیافته در پچ نیستند؛ گیت zip فقط
+    // مدخل‌های تضمینیِ همین پچ (۲.۳۰.۰) را سخت می‌گیرد و بقیه به گیت‌های دیسک واگذار می‌شود.
+    if (!($o['zip_migrate_0034_sql'] && $o['zip_migrate_0034_js'] && $o['zip_schema_staff'] && $o['zip_perm_union'] && $o['zip_attach_action'] && $o['zip_attach_form'] && $o['zip_scope_hybrid'] && $o['zip_build_id'] && $o['zip_standalone_version'] === '{VERSION}' && $o['zip_top_version'] === '{VERSION}')) throw new Exception('patch gate fail');
     if (!$zip->extractTo($H)) throw new Exception('extract fail');
     $zip->close();
     clearstatcache();

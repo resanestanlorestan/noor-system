@@ -3,15 +3,14 @@ import { useActionState, useState } from "react";
 import { CalendarDays, LoaderCircle, Plus } from "lucide-react";
 import { initialActionState, type ActionState } from "@/lib/action-state";
 import { JalaliDateTimeInput } from "@/components/jalali-date-picker";
+import { tehranLocalInput } from "@/lib/tehran-time";
 
 type Province = { id: number; name: string };
 type County = { id: number; name: string; provinceId: number };
 
-/** Tehran-local wire value («YYYY-MM-DDTHH:mm») produced by the Jalali
- *  date-time picker's hidden field, from a Date. */
-export function tehranLocalInput(value: Date): string {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(value).replace(" ", "T");
-}
+// الحاقیهٔ ۲.۳۰.۱ — tehranLocalInput به ماژول مشترک src/lib/tehran-time.ts منتقل
+// شد تا کامپوننت‌های سرور (صفحهٔ رویدادها) بدون خطای client-reference بتوانند
+// آن را فرا بخوانند؛ این فایل فقط مصرف‌کنندهٔ آن است.
 
 /** Generic client wrapper: renders server-rendered children inside a form bound
  *  to a server action with useActionState, surfacing the returned error. */
@@ -36,6 +35,7 @@ export function EventCreateForm({ action, provinces, counties, geo }: { action: 
       <label>شروع<JalaliDateTimeInput name="startsAt" required defaultValue={defaultStart} ariaLabel="تاریخ و ساعت شروع" /></label>
       <label>پایان (اختیاری)<JalaliDateTimeInput name="endsAt" ariaLabel="تاریخ و ساعت پایان" /></label>
       <label>محل برگزاری<input name="location" maxLength={160} placeholder="مثلاً سالن اجلاس اداره کل" /></label>
+      <label>نام استاد (اختیاری)<input name="teacherName" maxLength={120} placeholder="مثلاً استاد محمدی" /></label>
       <label>ظرفیت (اختیاری)<input type="number" name="capacity" min={2} max={10000} placeholder="مثلاً ۸۰" /></label>
       <label>یادآور پیامکی<select name="reminderHours" defaultValue="48">{[24, 48, 72, 168].map((hours) => <option value={hours} key={hours}>{hours === 168 ? "یک هفته قبل" : `${new Intl.NumberFormat("fa-IR").format(hours)} ساعت قبل`}</option>)}</select></label>
       {geo === "national" && <>

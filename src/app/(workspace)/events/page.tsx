@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { CalendarDays, CalendarPlus, Clock, Inbox, MapPin, Megaphone, Trash2, UserPlus, Users } from "lucide-react";
+import { CalendarDays, CalendarPlus, Clock, GraduationCap, Inbox, MapPin, Megaphone, Trash2, UserPlus, Users } from "lucide-react";
 import { jalaaliMonthLength, toGregorian, toJalaali } from "jalaali-js";
 import { db } from "@/db";
 import { activists, counties, provinces as provincesTable } from "@/db/schema";
@@ -19,7 +19,8 @@ import {
   addParticipantsAction, createEventAction, deleteEventAction, removeParticipantAction,
   sendEventRemindersAction, setParticipantStatusAction, updateEventAction,
 } from "@/app/actions/events";
-import { ActionForm, EventCreateForm, InviteHint, tehranLocalInput } from "@/components/event-forms";
+import { ActionForm, EventCreateForm, InviteHint } from "@/components/event-forms";
+import { tehranLocalInput } from "@/lib/tehran-time";
 import { ConfirmButton } from "@/components/case-controls";
 import { getContent } from "@/lib/site-content";
 
@@ -116,11 +117,12 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
             <strong>{row.title}</strong>
             <span className="event-meta"><Clock size={14} /> {faDate(row.startsAt, true)}</span>
             <span className="event-meta"><MapPin size={14} /> {[row.location, row.county, row.province].filter(Boolean).join("، ") || (row.provinceId === null && row.countyId === null ? "سراسری" : "—")}</span>
+            {row.teacherName && <span className="event-meta"><GraduationCap size={14} /> استاد: {row.teacherName}</span>}
             <span className="event-meta"><Users size={14} /> {faNumber(row.participantCount)}{row.capacity ? ` / ${faNumber(row.capacity)}` : ""}{confirmed ? ` · ${faNumber(confirmed)} تأیید کرده` : ""}</span>
           </summary>
           <div className="event-detail">
             {row.description && <p className="event-description">{row.description}</p>}
-            <p className="table-subtle">یادآور پیامکی: {row.reminderHours === 168 ? "یک هفته قبل" : `${faNumber(row.reminderHours)} ساعت قبل از شروع`} · ثبت‌کننده: {row.creatorName || "—"}</p>
+            <p className="table-subtle">یادآور پیامکی: {row.reminderHours === 168 ? "یک هفته قبل" : `${faNumber(row.reminderHours)} ساعت قبل از شروع`}{row.teacherName ? ` · نام استاد: ${row.teacherName}` : ""} · ثبت‌کننده: {row.creatorName || "—"}</p>
             {roster.length ? <div className="ws-table-scroll"><table className="ws-table"><thead><tr><th>فعال</th><th>شماره</th><th>وضعیت حضور</th><th>یادآور</th><th>تغییر وضعیت</th><th>حذف</th></tr></thead><tbody>
               {roster.map((item) => <tr key={item.id}>
                 <td>{item.caseId ? <Link className="table-link" href={`/cases/${item.caseId}`}>{item.firstName} {item.lastName}</Link> : `${item.firstName} ${item.lastName}`}</td>
@@ -153,6 +155,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
                   <label className="full-field">عنوان<input name="title" defaultValue={row.title} required minLength={3} maxLength={160} /></label>
                   <label>شروع<JalaliDateTimeInput name="startsAt" required defaultValue={tehranLocalInput(row.startsAt)} ariaLabel="تاریخ و ساعت شروع" /></label>
                   <label>محل برگزاری<input name="location" defaultValue={row.location || ""} maxLength={160} /></label>
+                  <label>نام استاد (اختیاری)<input name="teacherName" defaultValue={row.teacherName || ""} maxLength={120} /></label>
                   <label>ظرفیت<input type="number" name="capacity" min={2} max={10000} defaultValue={row.capacity || ""} /></label>
                   <label>یادآور پیامکی<select name="reminderHours" defaultValue={String(row.reminderHours)}>{REMINDER_HOUR_OPTIONS.map((hours) => <option value={hours} key={hours}>{hours === 168 ? "یک هفته قبل" : `${faNumber(hours)} ساعت قبل`}</option>)}</select></label>
                   <label className="full-field">توضیحات<textarea name="description" rows={2} defaultValue={row.description || ""} maxLength={1000} /></label>
