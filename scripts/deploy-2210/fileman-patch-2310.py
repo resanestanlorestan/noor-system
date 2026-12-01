@@ -131,8 +131,19 @@ try {{
     // الحاقیهٔ 2.31.0 — اصلاح پیامک کد تأیید: بازگشت بدون خط WebOTP
     // (پچ تفاوتی است؛ مایگریشن 0035 و host-migrate-2310 در این پچ نیستند — گیت دیسک)
     $msg2 = (string)$zip->getFromName('noor-system/src/lib/messaging.ts');
-    $o['zip_messaging_strip'] = $msg2 !== '' && strpos($msg2, 'stripWebotpLine') !== false && strpos($msg2, 'isWebotpRejection') !== false;
-    $o['zip_messaging_kvngr'] = $msg2 !== '' && strpos($msg2, 'sendSmsViaKavenegar') !== false && strpos($msg2, 'WEBOTP_LINE_RE') !== false;
+    // الحاقیهٔ 2.31.0 — گیت‌های امنیتی: اجبار MFA، allowlist دامنه، رفع IDOR؛
+    // messaging.ts در این پچ نیست (خالی‌پذیر) و رگرسیونش روی گیت دیسک سنجیده می‌شود.
+    $o['zip_messaging_strip'] = $msg2 === '' ? true : strpos($msg2, 'stripWebotpLine') !== false;
+    $aut2 = (string)$zip->getFromName('noor-system/src/lib/auth.ts');
+    $o['zip_auth_mfa_gate'] = $aut2 !== '' && strpos($aut2, 'mfa-setup') !== false && strpos($aut2, 'mfaRequiredForAccount') !== false;
+    $act2 = (string)$zip->getFromName('noor-system/src/app/actions/auth.ts');
+    $o['zip_login_enroll'] = $act2 !== '' && strpos($act2, 'mfa_enrollment_started') !== false && strpos($act2, 'login-ip:') !== false;
+    $req2 = (string)$zip->getFromName('noor-system/src/lib/request-url.ts');
+    $o['zip_host_allowlist'] = $req2 !== '' && strpos($req2, 'hostAllowed') !== false && strpos($req2, 'APP_ALLOWED_HOSTS') !== false;
+    $cls2 = (string)$zip->getFromName('noor-system/src/app/actions/classes.ts');
+    $o['zip_class_idor'] = $cls2 !== '' && strpos($cls2, 'eq(classSessions.classId, classId)') !== false;
+    $mgm2 = (string)$zip->getFromName('noor-system/src/app/actions/management.ts');
+    $o['zip_mgmt_scope'] = $mgm2 !== '' && strpos($mgm2, 'staffTargetScope') !== false;
     $rgp = (string)$zip->getFromName('noor-system/src/app/register/page.tsx');
     $o['zip_page_pending'] = $rgp === '' ? true : strpos($rgp, 'PENDING_VERIFICATION_COOKIE') !== false;
     // رگرسیون 2.28.3 — auth-form و actions/auth در همین پچ هم هست؛ سخت می‌ماند
@@ -313,7 +324,7 @@ o = None
 for attempt in range(4):
     time.sleep(3)
     code, res = hit(f"{BASE}/ex2310p.php?k={EX_TOKEN}&n={N}")
-    print(f"EXTRACT try{attempt + 1} code={code}:", res[:2600], flush=True)
+    print(f"EXTRACT try{attempt + 1} code={code}:", res[:4200], flush=True)
     if code != "200" and "anti-robot" in res:
         print("BitNinja challenge — آرام انتظار می‌کنیم (۱۰۰ ثانیه)", flush=True)
         time.sleep(100)
