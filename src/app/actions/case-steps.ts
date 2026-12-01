@@ -98,10 +98,11 @@ export async function saveIdentityStepAction(_state: ActionState, data: FormData
     if (!EDITABLE_STATUSES.includes(existing.application.status as EditableStatus)) return { error: "این پرونده در وضعیت قابل ویرایش نیست." };
     if (!(await can(user, "cases.edit"))) return { error: "اجازه ویرایش اطلاعات پرونده را ندارید." };
     const changeReason = field(data, "changeReason", 2000);
-    if (user.effectiveRole !== "activist" && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
+    // الحاقیهٔ ۲.۳۰.۰ — مالک‌محور: ویرایش پروندهٔ خودِ فعال دلیل نمی‌خواهد.
+    if (existing.activist.userId !== user.id && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
   } else {
     if (!(await can(user, "cases.create"))) return { error: "دسترسی ثبت پرونده ندارید." };
-    if (user.effectiveRole === "activist") {
+    if (user.role === "activist") {
       const [own] = await db.select({ id: applications.id }).from(applications).innerJoin(activists, eq(applications.activistId, activists.id)).where(and(eq(activists.userId, user.id), isNull(applications.deletedAt))).limit(1);
       if (own) return { error: "برای حساب شما پرونده‌ای وجود دارد؛ آن را از فهرست پرونده‌ها باز کنید.", ...(own ? { existingCaseId: own.id } : {}) };
     }
@@ -242,9 +243,10 @@ export async function saveIdentityStepAction(_state: ActionState, data: FormData
 
   // ایجاد پیش‌نویس جدید با اطلاعات هویتی — هشدار تکراری بودن پیش از هر نوشتن
   const sourceInput = field(data, "source", 12);
-  const defaultSource = user.effectiveRole === "activist" ? "self" : isManager(user) ? "manager" : "expert";
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی: هم self و هم منابع سازمانی مجاز است.
+  const defaultSource = user.role === "activist" ? "self" : isManager(user) ? "manager" : "expert";
   const source = (sourceInput || defaultSource) as "self" | "manager" | "expert" | "paper";
-  const allowedSources: string[] = user.effectiveRole === "activist" ? ["self"] : isManager(user) ? ["manager", "expert", "paper"] : ["expert", "paper"];
+  const allowedSources: string[] = [...(user.role === "activist" ? ["self"] : []), ...(isManager(user) ? ["manager", "expert", "paper"] : user.effectiveRole === "activist" ? [] : ["expert", "paper"])];
   if (!allowedSources.includes(source)) return { error: "منبع ثبت انتخاب‌شده معتبر نیست." };
   const duplicates: DuplicateHint[] = [];
   let globalIdDuplicate = false;
@@ -282,7 +284,7 @@ export async function saveIdentityStepAction(_state: ActionState, data: FormData
         // نام و نام خانوادگی ستون notNull دارند (غیرقابل مخفی‌سازی) — فقط برای راضی‌کردن تایپ
         firstName: identityPatch.firstName ?? firstName,
         lastName: identityPatch.lastName ?? lastName,
-        userId: user.effectiveRole === "activist" ? user.id : null,
+        userId: source === "self" ? user.id : null,
       }).returning();
       const [application] = await tx.insert(applications).values({ activistId: person.id, createdBy: user.id, source, status: "initial" }).returning();
       await tx.insert(statusHistory).values({ applicationId: application.id, toStatus: "initial", actorId: user.id, note: "شروع ثبت پرونده" });
@@ -344,14 +346,17 @@ export async function saveLocationStepAction(_state: ActionState, data: FormData
   if ("error" in context) return { error: context.error };
   const { user, row } = context;
   const changeReason = field(data, "changeReason", 2000);
-  if (user.effectiveRole !== "activist" && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
+  // الحاقیهٔ ۲.۳۰.۰ — مالک‌محور: ویرایش پروندهٔ خودِ فعال دلیل نمی‌خواهد.
+  if (row.activist.userId !== user.id && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
   // الحاقیهٔ ۲.۲۶.۰ — الزام استان/شهرستان از override (location.residence) و
   // فیلدهای مخفی از به‌روزرسانی حذف می‌شوند تا دادهٔ قبلی پاک نشود
   const locationMeta = await loadCaseFieldMeta();
   const residenceReq = resolvedCaseField(locationMeta, "location.residence");
   let provinceId = numeric(field(data, "provinceId", 10)), countyId = numeric(field(data, "countyId", 10));
   if (residenceReq.required && (!provinceId || !countyId)) return { error: `انتخاب ${residenceReq.label} برای تکمیل این مرحله الزامی است.` };
-  if (provinceId && user.effectiveRole !== "super_admin" && user.effectiveRole !== "activist") {
+  // الحاقیهٔ ۲.۳۰.۰ — مالکِ پرونده (حتی با نقش سازمانی) می‌تواند نشانی خانهٔ خودش را
+  // بیرون از محدودهٔ نقش سازمانی‌اش ثبت کند؛ سایر ویرایش‌ها به محدوده قفل‌اند.
+  if (provinceId && user.effectiveRole !== "super_admin" && row.activist.userId !== user.id) {
     if (!user.provinceId) return { error: "محدوده جغرافیایی حساب شما مشخص نیست." };
     if (provinceId !== user.provinceId || (user.countyId && countyId !== user.countyId)) return { error: "ثبت خارج از محدوده مجاز امکان‌پذیر نیست." };
   }
@@ -389,7 +394,8 @@ export async function saveSpecialtiesStepAction(_state: ActionState, data: FormD
   if ("error" in context) return { error: context.error };
   const { user, row } = context;
   const changeReason = field(data, "changeReason", 2000);
-  if (user.effectiveRole !== "activist" && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
+  // الحاقیهٔ ۲.۳۰.۰ — مالک‌محور: ویرایش پروندهٔ خودِ فعال دلیل نمی‌خواهد.
+  if (row.activist.userId !== user.id && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
   // الحاقیهٔ ۲.۲۶.۰ — الزام «حداقل یک تخصص» از override مدیر و فیلدهای مخفی
   // شغل/توضیحات از به‌روزرسانی حذف می‌شوند تا دادهٔ قبلی پاک نشود
   const specialtiesMeta = await loadCaseFieldMeta();

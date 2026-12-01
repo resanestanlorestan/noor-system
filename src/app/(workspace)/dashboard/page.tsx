@@ -29,18 +29,24 @@ export default async function DashboardPage() {
   const overdue = overdueCount[0]?.total || 0;
   const timeline = monthTimeline(daily);
   const trendMax = Math.max(...timeline.map((point) => point.total), 1);
-  const createHref = user.effectiveRole === "activist" && recent[0] ? `/cases/${recent[0].id}` : "/cases/new";
-  // الحاقیهٔ ۲.۱۰.۰: نوار پیشرفت مراحل ثبت، بالای داشبوردِ فعال قرآنی
+  // الحاقیهٔ ۲.۳۰.۰ — نمای شخصیِ فعال با نقش پایهٔ حساب چک می‌شود تا حساب
+  // دوم‌نقشی هم نوار و دکمهٔ پروندهٔ خودش را ببیند؛ آمار مدیریتی از محدودهٔ نقش افزوده می‌آید.
+  // الحاقیهٔ ۲.۳۰.۰ — پروندهٔ خودِ فعال مستقل از محدودهٔ مدیریتی واکشی می‌شود:
+  // دکمهٔ «مشاهده پرونده من» و نوار پیشرفت هر دو به همین ردیف وصل‌اند، حتی وقتی
+  // فهرست recent مربوط به بانکِ محدودهٔ نقش سازمانی است.
   let activistStrip: React.ReactNode = null;
-  if (user.effectiveRole === "activist" && recent[0]) {
+  let ownHref: string | null = null;
+  if (user.role === "activist") {
     const [own] = await db.select({ application: applications, activist: activists }).from(applications).innerJoin(activists, eq(activists.id, applications.activistId)).where(eq(activists.userId, user.id)).limit(1);
+    if (own) ownHref = `/cases/${own.application.id}`;
     if (own && ["draft", "completing", "needs_correction"].includes(own.application.status)) {
       const plan = computeCaseSteps(await loadCaseStepFacts(own.activist, own.application.status, own.application.id));
       if (plan.steps.some((step) => step.status !== "completed")) activistStrip = <CaseStepsBar steps={plan.steps} caseId={own.application.id} completedCount={plan.completedCount} totalCount={plan.totalCount} variant="compact" />;
     }
   }
-  return <><div className="ws-breadcrumb">صفحه اصلی <span> / </span> <b>داشبورد</b></div><div className="ws-page-head"><div><div className="ws-eyebrow"><span /> نمای کلی سامانه</div><h1>{user.effectiveRole === "activist" ? content.text("dash.head.title_activist") : content.text("dash.head.title_admin")}</h1><p>{content.text("dash.head.subtitle")}</p></div>{createAllowed && <Link className="primary-button" href={createHref}><FilePlus2 size={17} /> {user.effectiveRole === "activist" && recent.length ? "مشاهده پرونده من" : "ثبت پرونده جدید"}</Link>}</div>
-    {user.effectiveRole === "activist" && recent.length === 0 && <div className="ws-notice">ثبت‌نام اولیه انجام شده است؛ برای شروع، پرونده الکترونیکی خود را ایجاد کنید یا اگر پیش‌تر توسط مدیر ثبت شده، <Link href="/cases/claim">آن را به حساب خود متصل کنید</Link>.</div>}
+  const createHref = ownHref ?? "/cases/new";
+  return <><div className="ws-breadcrumb">صفحه اصلی <span> / </span> <b>داشبورد</b></div><div className="ws-page-head"><div><div className="ws-eyebrow"><span /> نمای کلی سامانه</div><h1>{user.role === "activist" && !user.staffRole ? content.text("dash.head.title_activist") : content.text("dash.head.title_admin")}</h1><p>{content.text("dash.head.subtitle")}</p></div>{createAllowed && <Link className="primary-button" href={createHref}><FilePlus2 size={17} /> {ownHref ? "مشاهده پرونده من" : "ثبت پرونده جدید"}</Link>}</div>
+    {user.role === "activist" && recent.length === 0 && <div className="ws-notice">ثبت‌نام اولیه انجام شده است؛ برای شروع، پرونده الکترونیکی خود را ایجاد کنید یا اگر پیش‌تر توسط مدیر ثبت شده، <Link href="/cases/claim">آن را به حساب خود متصل کنید</Link>.</div>}
     {activistStrip}
     <section className="ws-hero"><div className="ws-hero-art" /><div className="ws-hero-shade" /><div className="ws-hero-content"><span><Sparkles size={14} /> {content.text("dash.hero.badge")}</span><h2>{fillTemplate(content.text("dash.hero.title_template"), { name: user.fullName })}</h2><p>{content.text("dash.hero.body").split("\n").map((line, index) => <span key={index}>{line}{index === 0 && <br />}</span>)}</p><Link href="/cases">{content.text("dash.hero.cta")} <ArrowLeft size={16} /></Link></div><div className="ws-hero-caption">{content.text("dash.hero.caption")}</div></section>
     {reminderAllowed && overdue > 0 && <div className="ws-notice"><BellRing size={18} /> <strong>{fillTemplate(content.text("dash.overdue_template"), { count: faNumber(overdue) })}</strong> <Link href="/reminders" className="ws-text-link">ارسال یادآور پیامکی به مسئولان <ArrowLeft size={14} /></Link></div>}

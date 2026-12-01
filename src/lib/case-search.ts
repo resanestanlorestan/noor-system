@@ -171,7 +171,8 @@ export function caseFilterQuery(filters: CaseSearchFilters) {
 /** Experts (reviewer/specialist) available for the assigned-expert filter, scoped to the user's reach. */
 export async function listFilterableExperts(user: SessionUser) {
   if (!isManager(user)) return [];
-  const clauses = [eq(users.active, true), inArray(users.role, ["reviewer", "specialist"] as const)];
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی (فعال + نقش کارشناسی) هم در فهرست کارشناسان می‌آید.
+  const clauses = [eq(users.active, true), or(inArray(users.role, ["reviewer", "specialist"] as const), inArray(users.staffRole, ["reviewer", "specialist"] as const))!];
   if (user.effectiveRole !== "super_admin") {
     if (!user.provinceId || (user.effectiveRole === "county_admin" && !user.countyId)) return [];
     clauses.push(eq(users.provinceId, user.provinceId));

@@ -91,19 +91,32 @@ export const roleDefaultPermissions: Record<UserRole, string[]> = {
 
 const MANAGE = "permissions.manage";
 
-type PermissionSubject = { role: UserRole; customRoleId: string | null };
+// الحاقیهٔ ۲.۳۰.۰ — حساب واحد با چند نقش: subject علاوه بر نقش پایه می‌تواند
+// staffRole (نقش سازمانی افزوده) داشته باشد؛ مجوز مؤثر، اجتماع مجوزهای هر دو
+// نقش است. نقش سفارشی همچنان به‌تنهایی مجوزهای سمت سازمانی را می‌دهد (رفتار
+// قبلی حساب‌های تک‌نقشی حفظ شده) و در حساب دوم‌نقشی با مجوزهای نقش افزوده جمع می‌شود.
+type PermissionSubject = { role: UserRole; staffRole?: UserRole | null; customRoleId: string | null };
 type SessionLike = PermissionSubject & { effectiveRole?: UserRole };
 
 const grantsCache = new WeakMap<object, Promise<Set<string>>>();
 
-async function loadGrants(subject: PermissionSubject): Promise<Set<string>> {
-  if (subject.customRoleId) {
-    const rows = await db.select({ key: customRolePermissions.permissionKey }).from(customRolePermissions).where(eq(customRolePermissions.customRoleId, subject.customRoleId));
-    return new Set(rows.map((row) => row.key));
-  }
-  const rows = await db.select({ key: rolePermissions.permissionKey }).from(rolePermissions).where(eq(rolePermissions.roleKey, subject.role));
+async function roleGrants(role: UserRole): Promise<Set<string>> {
+  const rows = await db.select({ key: rolePermissions.permissionKey }).from(rolePermissions).where(eq(rolePermissions.roleKey, role));
   if (rows.length) return new Set(rows.map((row) => row.key));
-  return new Set(roleDefaultPermissions[subject.role] ?? []);
+  return new Set(roleDefaultPermissions[role] ?? []);
+}
+
+async function loadGrants(subject: PermissionSubject): Promise<Set<string>> {
+  const custom = subject.customRoleId
+    ? await db.select({ key: customRolePermissions.permissionKey }).from(customRolePermissions).where(eq(customRolePermissions.customRoleId, subject.customRoleId)).then((rows) => new Set(rows.map((row) => row.key)))
+    : null;
+  if (subject.staffRole && subject.staffRole !== subject.role) {
+    const [base, staff] = await Promise.all([roleGrants(subject.role), roleGrants(subject.staffRole)]);
+    const merged = new Set<string>([...(custom ?? []), ...base, ...staff]);
+    return merged;
+  }
+  if (custom) return custom;
+  return roleGrants(subject.role);
 }
 
 /** Effective capability set for a user; memoised per user-object instance. */

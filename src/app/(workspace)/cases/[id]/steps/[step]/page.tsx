@@ -65,7 +65,9 @@ export default async function CaseStepPage({ params, searchParams }: { params: P
   };
 
   const { application: app, activist: person } = row;
-  const nonActivistEditor = user.effectiveRole !== "activist";
+  // الحاقیهٔ ۲.۳۰.۰ — «ویرایشگر غیرمالک»: مالکِ پرونده (حتی فعالِ دارای نقش سازمانی)
+  // بدون دلیل اصلاح ویرایش می‌کند؛ بقیه (مدیر/کارشناس روی پروندهٔ دیگران) با دلیل.
+  const nonActivistEditor = person.userId !== user.id;
   const head = <><div className="ws-breadcrumb"><Link href="/cases">پرونده‌ها</Link><span> / </span><Link href={`/cases/${id}`}>جزئیات پرونده</Link><span> / </span><b>مرحلهٔ {fa.format(stepNumber)}</b></div>
     <div className="ws-page-head"><div><div className="ws-eyebrow"><span /> ویزارد ثبت اطلاعات</div><h1>{requested.title}</h1><p>{stepNumber === plan.totalCount ? "بازبینی نهایی اطلاعات، کنترل آمادگی و ارسال برای بررسی." : `${requested.hint}؛ پس از ذخیرهٔ موفق، مرحلهٔ بعدی خودکار باز می‌شود.`}</p></div><Link href={`/cases/${id}`} className="secondary-button"><ArrowRight size={16} /> بازگشت به پرونده</Link></div>
     {query.locked === "1" && <div className="ws-notice" role="alert">ورود به مرحلهٔ قفل‌شده ممکن نیست؛ ابتدا مراحل قبل را کامل و ذخیره کنید. به مرحلهٔ جاری هدایت شدید.</div>}
@@ -94,7 +96,8 @@ export default async function CaseStepPage({ params, searchParams }: { params: P
   if (requested.key === "location") {
     const allProvinces = await db.select().from(provinces).orderBy(provinces.name);
     const allCounties = await db.select().from(counties).orderBy(counties.name);
-    const limited = user.effectiveRole !== "super_admin" && user.effectiveRole !== "activist";
+    // الحاقیهٔ ۲.۳۰.۰ — مالکِ پرونده آزاد است؛ غیرمالک به محدودهٔ نقش سازمانی قفل است.
+    const limited = user.effectiveRole !== "super_admin" && person.userId !== user.id;
     // الحاقیهٔ ۲.۲۲.۰ — انتقال «افزودن سازمان جدید» از تنظیمات به همین مرحله؛
     // همان اکشن و همان گارد مجوز settings.references با فرم تنظیمات، با فهرست‌های
     // هم‌دامنهٔ همین مرحله؛ فهرست و حذف سازمان‌ها همچنان در /settings است.

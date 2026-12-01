@@ -76,7 +76,9 @@ export async function updateStaffAction(_state: ActionState, data: FormData): Pr
   const actor = await requireUser(); const id = field(data, "userId", 40);
   if (!(await can(actor, "users.manage")) || !isUuid(id) || id === actor.id) return { error: "ویرایش این حساب مجاز نیست." };
   const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
-  if (!target || !["province_admin", "county_admin", "reviewer", "specialist"].includes(target.role) || (actor.effectiveRole === "province_admin" && (!actor.provinceId || target.provinceId !== actor.provinceId || target.role === "province_admin"))) return { error: "حساب خارج از محدوده مدیریت شما است." };
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی (فعال + نقش سازمانی افزوده) هم قابل ویرایش است؛
+  // محدودهٔ استان از province_id همان حساب (نقش افزوده) کنترل می‌شود.
+  if (!target || (!["province_admin", "county_admin", "reviewer", "specialist"].includes(target.role) && !target.staffRole) || (actor.effectiveRole === "province_admin" && (!actor.provinceId || target.provinceId !== actor.provinceId || (target.role === "province_admin" && !target.staffRole)))) return { error: "حساب خارج از محدوده مدیریت شما است." };
   if (target.deletedAt) return { error: "این حساب به‌صورت امن حذف شده و قابل ویرایش نیست." };
   const firstName = field(data, "firstName", 80), lastName = field(data, "lastName", 100), role = field(data, "role", 30) as UserRole;
   const phone = normalizeDigits(String(data.get("phone") || "")).slice(0, 20);
@@ -111,7 +113,12 @@ export async function updateStaffAction(_state: ActionState, data: FormData): Pr
     }
     customRoleChanged = (target.customRoleId ?? null) !== customRoleId;
   }
-  const changedAccess = target.role !== role || target.provinceId !== provinceId || target.countyId !== countyId || (role === "specialist" && specialtiesChanged) || customRoleChanged;
+  // الحاقیهٔ ۲.۳۰.۰ — در حساب دوم‌نقشی، فرم «نقش» همان نقش سازمانی افزوده را ویرایش
+  // می‌کند و نقش پایهٔ فعال دست‌نخورده می‌ماند؛ detachStaffRole نقش افزوده را حذف می‌کند.
+  const hybrid = target.role === "activist" && !!target.staffRole;
+  const detach = hybrid && field(data, "detachStaffRole", 6) === "1";
+  if (detach && ["county_admin", "reviewer", "specialist"].includes(role) && role !== target.staffRole) return { error: "حذف نقش و تغییر نقش هم‌زمان ممکن نیست؛ ابتدا حذف را ذخیره کنید." };
+  const changedAccess = detach || (hybrid ? target.staffRole !== role : target.role !== role) || target.provinceId !== provinceId || target.countyId !== countyId || (role === "specialist" && specialtiesChanged) || customRoleChanged;
   if (changedAccess) {
     const [assigned] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.assignedExpertId, id), inArray(applications.status, ["pending", "specialist_review", "needs_correction", "ready"]))).limit(1);
     const [referral] = await db.select({ id: expertReferrals.id }).from(expertReferrals).where(and(eq(expertReferrals.specialistId, id), eq(expertReferrals.status, "pending"))).limit(1);
@@ -120,9 +127,21 @@ export async function updateStaffAction(_state: ActionState, data: FormData): Pr
   }
   try {
     await db.transaction(async (tx) => {
-      await tx.update(users).set({ fullName, role, provinceId, countyId, phone: phone || null, ...(actor.effectiveRole === "super_admin" ? { customRoleId } : {}) }).where(eq(users.id, id));
-      if (changedAccess) { await tx.delete(userSpecialties).where(eq(userSpecialties.userId, id)); if (role === "specialist") await tx.insert(userSpecialties).values(specialtyIds.map((specialtyId) => ({ userId:id, specialtyId }))); await tx.delete(sessions).where(eq(sessions.userId, id)); }
-      await tx.insert(auditLogs).values({ actorId:actor.id, action:"update_staff", targetType:"user", targetId:id, detail: customRoleChanged ? `${role}|custom:${customRoleId || "none"}` : role });
+      if (hybrid) {
+        // الحاقیهٔ ۲.۳۰.۰ — نقش پایهٔ فعال تغییر نمی‌کند؛ فقط لایهٔ سازمانی.
+        if (detach) {
+          await tx.update(users).set({ fullName, phone: phone || null, staffRole: null, customRoleId: null, provinceId: null, countyId: null }).where(eq(users.id, id));
+        } else {
+          await tx.update(users).set({ fullName, staffRole: role, provinceId, countyId, phone: phone || null, ...(actor.effectiveRole === "super_admin" ? { customRoleId } : {}) }).where(eq(users.id, id));
+          if (role === "specialist") { await tx.delete(userSpecialties).where(eq(userSpecialties.userId, id)); await tx.insert(userSpecialties).values(specialtyIds.map((specialtyId) => ({ userId:id, specialtyId }))); }
+        }
+        if (detach) { await tx.delete(userSpecialties).where(eq(userSpecialties.userId, id)); await tx.delete(sessions).where(eq(sessions.userId, id)); }
+        await tx.insert(auditLogs).values({ actorId:actor.id, action:"update_staff", targetType:"user", targetId:id, detail: detach ? "detach_staff_role" : `staff:${role}${customRoleChanged ? `|custom:${customRoleId || "none"}` : ""}` });
+      } else {
+        await tx.update(users).set({ fullName, role, provinceId, countyId, phone: phone || null, ...(actor.effectiveRole === "super_admin" ? { customRoleId } : {}) }).where(eq(users.id, id));
+        if (changedAccess) { await tx.delete(userSpecialties).where(eq(userSpecialties.userId, id)); if (role === "specialist") await tx.insert(userSpecialties).values(specialtyIds.map((specialtyId) => ({ userId:id, specialtyId }))); await tx.delete(sessions).where(eq(sessions.userId, id)); }
+        await tx.insert(auditLogs).values({ actorId:actor.id, action:"update_staff", targetType:"user", targetId:id, detail: customRoleChanged ? `${role}|custom:${customRoleId || "none"}` : role });
+      }
     });
   } catch { return { error: "ویرایش کاربر انجام نشد؛ دوباره تلاش کنید." }; }
   // الحاقیهٔ ۲.۱۶.۰ — همگام‌سازی خودکار فهرست پیامکی مدیران پس از هر تغییر کاربر
@@ -130,12 +149,66 @@ export async function updateStaffAction(_state: ActionState, data: FormData): Pr
   revalidatePath("/users"); redirect("/users?m=" + stashFlash("اطلاعات کاربر به‌روزرسانی شد."));
 }
 
+// الحاقیهٔ ۲.۳۰.۰ — افزودن نقش مدیریتی/کارشناسی به یک حساب موجود (معمولاً فعال
+// قرآنی ثبت‌نام‌شده) با همان شماره موبایل و کد ملی، بدون حساب دوم و بدون
+// ثبت‌نام مجدد. نقش پایهٔ حساب دست‌نخورده می‌ماند و مجوزها از اجتماع دو نقش می‌آید.
+export async function attachStaffRoleAction(_state: ActionState, data: FormData): Promise<ActionState> {
+  const actor = await requireUser();
+  if (!(await can(actor, "users.manage"))) return { error: "مجوز مدیریت کاربران ندارید." };
+  const phone = normalizeDigits(String(data.get("phone") || "")).slice(0, 20);
+  if (!validIranMobile(phone)) return { error: "شماره موبایل حساب را مانند ۰۹۱۲۳۴۵۶۷۸۹ وارد کنید." };
+  const [target] = await db.select().from(users).where(eq(users.phone, phone)).limit(1);
+  if (!target || target.deletedAt || !target.active) return { error: "حساب فعالی با این شماره موبایل یافت نشد؛ برای کاربر تازه از «ایجاد کاربر سازمانی» استفاده کنید." };
+  if (target.id === actor.id) return { error: "نقش سازمانی به حساب خودتان قابل تخصیص نیست." };
+  if (target.role !== "activist") return { error: "این حساب سازمانی است؛ نقش آن را از «ویرایش کاربر» تغییر دهید." };
+  if (target.staffRole) return { error: "این حساب هم‌اکنون نقش سازمانی دارد؛ از «ویرایش کاربر» استفاده کنید." };
+  const role = field(data, "role", 30) as UserRole;
+  const allowed: UserRole[] = actor.effectiveRole === "super_admin" ? ["province_admin", "county_admin", "reviewer", "specialist"] : ["county_admin", "reviewer", "specialist"];
+  if (!allowed.includes(role)) return { error: "نقش انتخاب‌شده در محدودهٔ مجاز شما نیست." };
+  const rawProvince = Number(field(data, "provinceId", 10)); const countyId = Number(field(data, "countyId", 10)) || null;
+  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : (rawProvince || null);
+  if (!provinceId || (actor.effectiveRole === "province_admin" && rawProvince !== provinceId)) return { error: "استان مجاز را انتخاب کنید." };
+  const [province] = await db.select({ id: provinces.id }).from(provinces).where(eq(provinces.id, provinceId)).limit(1);
+  if (!province) return { error: "استان معتبر نیست." };
+  if (countyId) {
+    const [county] = await db.select().from(counties).where(and(eq(counties.id, countyId), eq(counties.provinceId, provinceId))).limit(1);
+    if (!county) return { error: "شهرستان با استان سازگار نیست." };
+  }
+  if (role === "county_admin" && !countyId) return { error: "برای مدیر شهرستان انتخاب شهرستان الزامی است." };
+  if (role === "province_admin" && countyId) return { error: "محدوده مدیر استانی باید کل استان باشد؛ شهرستان را انتخاب نکنید." };
+  const rawCustomRole = field(data, "customRoleId", 40);
+  let customRoleId: string | null = null;
+  if (rawCustomRole) {
+    if (actor.effectiveRole !== "super_admin") return { error: "تخصیص نقش سفارشی فقط از سوی مدیر ارشد مجاز است." };
+    if (!isUuid(rawCustomRole)) return { error: "نقش سفارشی انتخاب‌شده معتبر نیست." };
+    const [customRole] = await db.select({ id: customRoles.id }).from(customRoles).where(eq(customRoles.id, rawCustomRole)).limit(1);
+    if (!customRole) return { error: "نقش سفارشی انتخاب‌شده معتبر نیست." };
+    customRoleId = rawCustomRole;
+  }
+  const specialtyIds = [...new Set(data.getAll("specialtyIds").map((v) => Number(v)).filter((v) => Number.isSafeInteger(v) && v > 0))];
+  if (role === "specialist") {
+    if (!specialtyIds.length || specialtyIds.length > 10) return { error: "برای کارشناس تخصصی، حداقل یک حوزه معتبر انتخاب کنید." };
+    const found = await db.select({ id: specialties.id }).from(specialties).where(inArray(specialties.id, specialtyIds));
+    if (found.length !== specialtyIds.length) return { error: "یکی از حوزه‌های تخصصی معتبر نیست." };
+  }
+  try {
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ staffRole: role, provinceId, countyId, ...(customRoleId ? { customRoleId } : {}) }).where(eq(users.id, target.id));
+      if (role === "specialist") await tx.insert(userSpecialties).values(specialtyIds.map((specialtyId) => ({ userId: target.id, specialtyId })));
+      await tx.insert(auditLogs).values({ actorId: actor.id, action: "attach_staff_role", targetType: "user", targetId: target.id, detail: customRoleId ? `${role}|custom:${customRoleId}` : role });
+    });
+  } catch { return { error: "تخصیص نقش انجام نشد؛ دوباره تلاش کنید." }; }
+  await syncManagerRecipients(actor.id).catch(() => {});
+  revalidatePath("/users");
+  redirect("/users?m=" + stashFlash(`نقش «${role}» به حساب ${target.fullName} افزوده شد؛ ورود با همان شماره موبایل قبلی انجام می‌شود.`));
+}
+
 export async function toggleUserAction(data: FormData) {
   const actor = await requireUser(); const id = field(data, "userId", 40);
   if (!(await can(actor, "users.manage")) || !isUuid(id) || id === actor.id) redirect("/users?m=" + stashFlash("این عملیات مجاز نیست."));
   const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
   if (target?.deletedAt) redirect("/users?m=" + stashFlash("این حساب به‌صورت امن حذف شده است."));
-  if (!target || target.role === "super_admin" || (actor.effectiveRole === "province_admin" && (!actor.provinceId || target.provinceId !== actor.provinceId || target.role === "province_admin"))) redirect("/users?m=" + stashFlash("کاربر خارج از محدوده مجاز است."));
+  if (!target || target.role === "super_admin" || (actor.effectiveRole === "province_admin" && (!actor.provinceId || target.provinceId !== actor.provinceId || (target.role === "province_admin" && !target.staffRole)))) redirect("/users?m=" + stashFlash("کاربر خارج از محدوده مجاز است."));
   if (target.active) {
     const [assigned] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.assignedExpertId, id), inArray(applications.status, ["pending", "specialist_review", "needs_correction", "ready"]))).limit(1);
     const [referral] = await db.select({ id: expertReferrals.id }).from(expertReferrals).where(and(eq(expertReferrals.specialistId, id), eq(expertReferrals.status, "pending"))).limit(1);

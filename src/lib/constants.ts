@@ -15,7 +15,7 @@ export const auditActionLabels: Record<string, string> = {
   needs_correction: "درخواست اصلاح", approved: "تأیید نهایی پرونده", rejected: "رد پرونده", refer_specialist: "ارجاع تخصصی",
   specialist_opinion: "ثبت نظر تخصصی", respond_correction: "پاسخ درخواست اصلاح", request_revision: "درخواست بازنگری پرونده تأییدشده",
   submit_appeal: "ثبت اعتراض", assign_appeal: "ارجاع اعتراض", resolve_appeal: "ثبت نتیجه اعتراض",
-  create_staff: "ایجاد کاربر سازمانی", update_staff: "ویرایش کاربر سازمانی", activate_user: "فعال‌سازی کاربر", deactivate_user: "غیرفعال‌سازی کاربر",
+  create_staff: "ایجاد کاربر سازمانی", update_staff: "ویرایش کاربر سازمانی", attach_staff_role: "افزودن نقش سازمانی به حساب موجود", activate_user: "فعال‌سازی کاربر", deactivate_user: "غیرفعال‌سازی کاربر",
   add_county: "افزودن شهرستان", export_report: "خروجی گزارش آماری",
   change_email: "تغییر ایمیل حساب", add_specialty: "افزودن تخصص", restore_version: "بازگردانی نسخه قبلی پرونده",
   // الحاقیهٔ ۲.۲۳.۰ — برچسب‌های ممیزی فرم‌ساز پویا و مدیریت تخصص‌ها

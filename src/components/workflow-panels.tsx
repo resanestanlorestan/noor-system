@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { ClipboardCheck, GitBranch, History, MessageCircleWarning, RotateCcw, StickyNote } from "lucide-react";
 import { db } from "@/db";
 import { activistSpecialties, appeals, applicationVersions, applications, correctionRequests, counties, expertNotes, expertReferrals, provinces, specialties, statusHistory, userSpecialties, users, type activists } from "@/db/schema";
@@ -29,7 +29,8 @@ export async function WorkflowSections({ user, app, person }: Props) {
   ]);
   const activeAppeal = appealItems.find((item) => item.status === "open");
   const [rejection] = manager && activeAppeal ? await db.select({ actorId: statusHistory.actorId }).from(statusHistory).where(and(eq(statusHistory.applicationId, id), eq(statusHistory.toStatus, "rejected"))).orderBy(desc(statusHistory.createdAt)).limit(1) : [];
-  const managers = manager && activeAppeal ? await db.select().from(users).where(and(inArray(users.role, ["super_admin", "province_admin", "county_admin"]), eq(users.active, true))) : [];
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی هم در فهرست مدیران می‌آید.
+  const managers = manager && activeAppeal ? await db.select().from(users).where(and(or(inArray(users.role, ["super_admin", "province_admin", "county_admin"]), inArray(users.staffRole, ["super_admin", "province_admin", "county_admin"])), eq(users.active, true))) : [];
   const eligibleManagers = managers.filter((candidate) => managerInScope(candidate, person) && candidate.id !== rejection?.actorId && candidate.id !== app.createdBy);
   const canRespond = owner || app.createdBy === user.id || manager;
 

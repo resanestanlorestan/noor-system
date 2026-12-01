@@ -51,6 +51,11 @@ export const users = pgTable("app_users", {
   email: varchar("email", { length: 254 }).unique(),
   passwordHash: text("password_hash").notNull(),
   role: roleEnum("role").notNull().default("activist"),
+  // الحاقیهٔ ۲.۳۰.۰ — نقش سازمانی افزوده روی همان حساب: کاربر می‌تواند هم‌زمان
+  // «فعال قرآنی» (نقش پایه) و یک نقش مدیریتی/کارشناسی باشد، بدون حساب دوم.
+  // مجوزها از اجتماع نقش پایه و این نقش می‌آید و محدودهٔ جغرافیایی سازمانی با
+  // همان province_id/county_id همین جدول تعیین می‌شود.
+  staffRole: roleEnum("staff_role"),
   customRoleId: uuid("custom_role_id").references((): AnyPgColumn => customRoles.id, { onDelete: "set null" }),
   // Optional mobile number used by the overdue-case SMS reminder job.
   phone: varchar("phone", { length: 20 }),

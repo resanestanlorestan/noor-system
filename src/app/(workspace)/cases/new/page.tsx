@@ -16,9 +16,11 @@ import { getContent } from "@/lib/site-content";
 export default async function NewCasePage() {
   const content = await getContent();
   const user = await requireUser(); if (!(await can(user, "cases.create"))) redirect("/cases");
-  if (user.effectiveRole === "activist") { const [own] = await db.select({ id: applications.id }).from(applications).innerJoin(activists, eq(applications.activistId, activists.id)).where(and(eq(activists.userId, user.id), isNull(applications.deletedAt))).limit(1); if (own) redirect(`/cases/${own.id}`); }
+  // الحاقیهٔ ۲.۳۰.۰ — سقف «یک پروندهٔ شخصی» با نقش پایهٔ فعال چک می‌شود؛ حساب
+  // دوم‌نقشی اگر پروندهٔ خودش را دارد به همان‌جا هدایت می‌شود.
+  if (user.role === "activist") { const [own] = await db.select({ id: applications.id }).from(applications).innerJoin(activists, eq(applications.activistId, activists.id)).where(and(eq(activists.userId, user.id), isNull(applications.deletedAt))).limit(1); if (own) redirect(`/cases/${own.id}`); }
   await ensureReferenceData();
-  const sourceOptions = user.effectiveRole === "activist" ? [] : isManager(user)
+  const sourceOptions = user.role === "activist" && !user.staffRole ? [] : isManager(user)
     ? [{ value: "manager", label: "ثبت توسط مدیر" }, { value: "expert", label: "ثبت توسط کارشناس" }, { value: "paper", label: "ورود از فرم کاغذی" }]
     : [{ value: "expert", label: "ثبت توسط کارشناس" }, { value: "paper", label: "ورود از فرم کاغذی" }];
   // الحاقیهٔ ۲.۲۵.۰ — نوار مراحل صفحهٔ «پروندهٔ جدید» از ترتیب فعال DB می‌آید

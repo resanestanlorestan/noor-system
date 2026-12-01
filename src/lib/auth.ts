@@ -6,17 +6,27 @@ import { db } from "@/db";
 import { auditLogs, customRoles, loginAttempts, messageOutbox, sessions, users } from "@/db/schema";
 import { digest } from "@/lib/local-secrets";
 import { IDLE_TIMEOUT_MS, isSessionIdle } from "@/lib/session-timeout";
-import type { UserRole } from "@/lib/constants";
+import { roleLabels, type UserRole } from "@/lib/constants";
 
 const COOKIE = "noor_session";
 export type AppUser = typeof users.$inferSelect;
 /** Session user enriched with the custom-role view: effectiveRole drives data
- *  scoping (it is the custom role's base role, or the account role), while
- *  capability checks go through can(user, key) in lib/permissions. */
+ *  scoping (custom role's base role, then the attached staff role, then the
+ *  account role), while capability checks go through can(user, key) in
+ *  lib/permissions and cover BOTH the account role and the attached staff
+ *  role (الحاقیهٔ ۲.۳۰.۰ — حساب واحد با چند نقش). */
 export type SessionUser = AppUser & { effectiveRole: UserRole; customRoleLabel: string | null };
 /** Anything that behaves like a session user; plain AppUser rows fall back to
  *  their account role (used by feature-test fixtures and DB-fetched users). */
 export type MaybeSessionUser = AppUser & { effectiveRole?: UserRole; customRoleLabel?: string | null };
+/** الحاقیهٔ ۲.۳۰.۰ — «حساب فعالِ دارای نقش مدیریتی»: نقش پایهٔ حساب فعال است و
+ *  یک نقش سازمانی افزوده روی همان حساب نشسته. شاخه‌های «پروندهٔ خودِ فعال»
+ *  (ثبت/ویرایش پروندهٔ شخصی، اتصال پرونده، داشبورد شخصی) با این کمک‌تابع و
+ *  نه با effectiveRole تشخیص داده می‌شوند تا نقش افزوده سمت فعال را مختل نکند. */
+export const isActivistAccount = (user: Pick<AppUser, "role">) => user.role === "activist";
+/** برچسب فارسی نقش‌های حساب: نقش پایه + نقش افزوده (برای نمایش در پوسته و فهرست). */
+export const accountRoleLabel = (user: { role: UserRole; staffRole?: UserRole | null; customRoleLabel?: string | null }) =>
+  [user.customRoleLabel, user.staffRole && user.staffRole !== user.role ? roleLabels[user.staffRole] : null, roleLabels[user.role]].filter(Boolean).join(" + ");
 const derive = (password: string, salt: string) => new Promise<Buffer>((resolve, reject) => scrypt(password, salt, 64, (error, key) => error ? reject(error) : resolve(key)));
 export async function hashPassword(password: string) { const salt = randomBytes(16).toString("hex"); return `scrypt$${salt}$${(await derive(password, salt)).toString("hex")}`; }
 export async function verifyPassword(password: string, stored: string | null) {
@@ -71,7 +81,9 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   if (Date.now() - row.lastSeenAt.getTime() > 30_000) {
     await db.update(sessions).set({ lastSeenAt: new Date() }).where(eq(sessions.tokenHash, tokenHash)).catch(() => undefined);
   }
-  return { ...row.user, effectiveRole: (row.customBase ?? row.user.role) as UserRole, customRoleLabel: row.customLabel ?? null };
+  // الحاقیهٔ ۲.۳۰.۰ — نقش افزوده (staffRole) بر محدودهٔ داده و نمای سازمانی
+  // غلبه می‌کند؛ نقش سفارشی در صورت انتساب همچنان مبنای محدوده است.
+  return { ...row.user, effectiveRole: (row.customBase ?? row.user.staffRole ?? row.user.role) as UserRole, customRoleLabel: row.customLabel ?? null };
 }
 export async function requireUser(): Promise<SessionUser> { const user = await getCurrentUser(); if (!user) redirect("/login"); return user; }
 export async function endSession() {

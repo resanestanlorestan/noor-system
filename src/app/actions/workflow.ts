@@ -1,6 +1,6 @@
 "use server";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { stashFlash } from "@/lib/flash";
@@ -108,7 +108,8 @@ export async function submitAppealAction(data: FormData) {
   const actor = await requireUser(); const id = field(data, "caseId", 40); const reason = field(data, "reason"); const row = await getCaseForUser(actor, id);
   if (!row || !(await can(actor, "cases.appeal_submit")) || row.activist.userId !== actor.id || row.application.status !== "rejected" || reason.length < 10) finish(id, "اعتراض تنها برای پرونده ردشده و با توضیح کافی مجاز است.");
   const [rejection] = await db.select({ actorId: statusHistory.actorId }).from(statusHistory).where(and(eq(statusHistory.applicationId, id), eq(statusHistory.toStatus, "rejected"))).orderBy(desc(statusHistory.createdAt)).limit(1);
-  const managers = await db.select().from(users).where(and(inArray(users.role, ["super_admin", "province_admin", "county_admin"]), eq(users.active, true)));
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی هم در فهرست مدیران می‌آید.
+  const managers = await db.select().from(users).where(and(or(inArray(users.role, ["super_admin", "province_admin", "county_admin"]), inArray(users.staffRole, ["super_admin", "province_admin", "county_admin"])), eq(users.active, true)));
   const eligible = managers.filter((candidate) => managerInScope(candidate, row.activist) && candidate.id !== rejection?.actorId && candidate.id !== row.application.createdBy);
   const assignee = eligible.find((candidate) => candidate.role === "county_admin") || eligible.find((candidate) => candidate.role === "province_admin") || eligible[0];
   try {

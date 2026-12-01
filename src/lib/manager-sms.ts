@@ -33,11 +33,13 @@ export async function identifyManagers() {
     fullName: users.fullName,
     phone: users.phone,
     role: users.role,
+    // الحاقیهٔ ۲.۳۰.۰ — نقش سازمانی افزوده روی حسابِ فعال هم مدیر محسوب می‌شود.
+    staffRole: users.staffRole,
     customLabel: customRoles.label,
   }).from(users)
     .leftJoin(customRoles, eq(users.customRoleId, customRoles.id))
     .where(and(eq(users.active, true), isNull(users.deletedAt)));
-  return rows.filter((row) => MANAGER_ROLE_KEYS.includes(row.role) || (row.customLabel ?? "").includes("مدیر"));
+  return rows.filter((row) => MANAGER_ROLE_KEYS.includes(row.role) || MANAGER_ROLE_KEYS.includes(row.staffRole as UserRole) || (row.customLabel ?? "").includes("مدیر"));
 }
 
 /** همگام‌سازی کامل و ایدم‌پوتنت فهرست دریافت‌کنندگان با سامانهٔ کاربران.

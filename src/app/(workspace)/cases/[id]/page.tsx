@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { alias } from "drizzle-orm/pg-core";
 import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, Download, FileQuestion, FileText, MapPin, Pencil, Send, ShieldCheck, UserRound } from "lucide-react";
@@ -71,7 +71,8 @@ export default async function CaseDetailPage({ params, searchParams }: { params:
     db.select({ event: statusHistory, actor: users.fullName }).from(statusHistory).innerJoin(users, eq(statusHistory.actorId, users.id)).where(eq(statusHistory.applicationId, id)).orderBy(desc(statusHistory.createdAt)),
     person.provinceId ? db.select().from(provinces).where(eq(provinces.id, person.provinceId)).limit(1) : Promise.resolve([]),
     person.countyId ? db.select().from(counties).where(eq(counties.id, person.countyId)).limit(1) : Promise.resolve([]),
-    await can(user, "cases.assign_expert") && app.status === "pending" ? db.select({ id: users.id, fullName: users.fullName, provinceId: users.provinceId, countyId: users.countyId }).from(users).where(and(eq(users.role, "reviewer"), eq(users.active, true))) : Promise.resolve([]),
+    await can(user, "cases.assign_expert") && app.status === "pending" ? // الحاقیهٔ ۲.۳۰.۰ — فعالِ دارای نقش افزودهٔ «کارشناس بررسی» هم در فهرست ارجاع می‌آید.
+    db.select({ id: users.id, fullName: users.fullName, provinceId: users.provinceId, countyId: users.countyId }).from(users).where(and(or(eq(users.role, "reviewer"), eq(users.staffRole, "reviewer")), eq(users.active, true))) : Promise.resolve([]),
     completeness(person, id),
     user.effectiveRole === "specialist" ? Promise.resolve([]) : db.select({ request: documentRequests, requester: users.fullName }).from(documentRequests).innerJoin(users, eq(documentRequests.requestedBy, users.id)).where(eq(documentRequests.applicationId, id)).orderBy(desc(documentRequests.createdAt)),
     db.select().from(activityRecords).where(eq(activityRecords.activistId, person.id)).orderBy(desc(activityRecords.createdAt)),

@@ -54,7 +54,8 @@ export async function getReportData(user: SessionUser, filters: ReportFilters) {
   if (filters.toIso) clauses.push(sql`${localDate} <= ${filters.toIso}::date`);
   const where = and(...clauses);
   const incomplete = or(isNull(activists.fatherName), isNull(activists.nationalIdHash), isNull(activists.birthDate), isNull(activists.gender), isNull(activists.phone), isNull(activists.provinceId), isNull(activists.countyId), sql`not exists (select 1 from ${activistSpecialties} where ${activistSpecialties.activistId} = ${activists.id})`, sql`not exists (select 1 from ${documents} where ${documents.applicationId} = ${applications.id})`);
-  const expertClauses: SQL[] = [eq(users.active, true), inArray(users.role, ["reviewer", "specialist"])];
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی هم در آمار کارشناسان می‌آید.
+  const expertClauses: SQL[] = [eq(users.active, true), or(inArray(users.role, ["reviewer", "specialist"]), inArray(users.staffRole, ["reviewer", "specialist"]))!];
   if (user.effectiveRole !== "super_admin") { if (!user.provinceId || (user.effectiveRole === "county_admin" && !user.countyId)) expertClauses.push(sql`false`); else expertClauses.push(eq(users.provinceId, user.provinceId)); if (user.countyId) expertClauses.push(eq(users.countyId, user.countyId)); }
   if (filters.provinceId) expertClauses.push(eq(users.provinceId, filters.provinceId));
   if (filters.countyId) expertClauses.push(eq(users.countyId, filters.countyId));
@@ -68,7 +69,7 @@ export async function getReportData(user: SessionUser, filters: ReportFilters) {
     db.select({ total: count() }).from(applications).innerJoin(activists, eq(applications.activistId, activists.id)).where(and(where, incomplete)),
     db.select({ total: count() }).from(applications).innerJoin(activists, eq(applications.activistId, activists.id)).where(and(where, inArray(applications.status, ["pending", "specialist_review"]), lt(applications.updatedAt, new Date(Date.now() - 14 * 86400000)))),
     db.select({ total: count() }).from(users).where(and(...expertClauses)),
-    db.select({ name: users.fullName, role: users.role, total: count() }).from(statusHistory).innerJoin(applications, eq(statusHistory.applicationId, applications.id)).innerJoin(activists, eq(applications.activistId, activists.id)).innerJoin(users, eq(statusHistory.actorId, users.id)).where(and(where, inArray(users.role, ["reviewer", "specialist"]), or(eq(statusHistory.toStatus, "needs_correction"), eq(statusHistory.fromStatus, "specialist_review"), eq(statusHistory.toStatus, "specialist_review")))).groupBy(users.id, users.fullName, users.role).orderBy(desc(count())).limit(20),
+    db.select({ name: users.fullName, role: users.role, total: count() }).from(statusHistory).innerJoin(applications, eq(statusHistory.applicationId, applications.id)).innerJoin(activists, eq(applications.activistId, activists.id)).innerJoin(users, eq(statusHistory.actorId, users.id)).where(and(where, or(inArray(users.role, ["reviewer", "specialist"]), inArray(users.staffRole, ["reviewer", "specialist"]))!, or(eq(statusHistory.toStatus, "needs_correction"), eq(statusHistory.fromStatus, "specialist_review"), eq(statusHistory.toStatus, "specialist_review")))).groupBy(users.id, users.fullName, users.role).orderBy(desc(count())).limit(20),
     db.select().from(provinces).orderBy(provinces.name), db.select().from(counties).orderBy(counties.name), db.select().from(specialties).orderBy(specialties.id),
   ]);
   const statusMap = Object.fromEntries(statuses.map((item) => [item.name, item.total])) as Partial<Record<AppStatus, number>>;

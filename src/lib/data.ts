@@ -1,6 +1,6 @@
-import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { activistSpecialties, activists, applications, counties, documents, expertReferrals, provinces, specialties, userSpecialties } from "@/db/schema";
+import { activistSpecialties, activists, applications, counties, documents, expertReferrals, provinces, specialties, userSpecialties, users } from "@/db/schema";
 import type { MaybeSessionUser, SessionUser } from "@/lib/auth";
 import { referenceProvinces, referenceSpecialties } from "@/lib/constants";
 import { documentsChecks, identityChecks, locationChecks, specialtiesChecks } from "@/lib/case-steps";
@@ -26,17 +26,30 @@ export function scopeCondition(user: MaybeSessionUser): SQL {
   if (role === "activist") return eq(activists.userId, user.id);
   if (!user.provinceId || (role === "county_admin" && !user.countyId)) return sql`false`;
   const geo = user.countyId ? and(eq(activists.provinceId, user.provinceId), eq(activists.countyId, user.countyId))! : eq(activists.provinceId, user.provinceId);
-  if (role === "reviewer") return and(geo, or(eq(applications.assignedExpertId, user.id), eq(applications.createdBy, user.id)))!;
-  if (role === "specialist") {
+  let clause: SQL;
+  if (role === "reviewer") clause = and(geo, or(eq(applications.assignedExpertId, user.id), eq(applications.createdBy, user.id)))!;
+  else if (role === "specialist") {
     const referred = sql`exists (select 1 from ${expertReferrals} inner join ${userSpecialties} on ${userSpecialties.userId} = ${expertReferrals.specialistId} and ${userSpecialties.specialtyId} = ${expertReferrals.specialtyId} where ${expertReferrals.applicationId} = ${applications.id} and ${expertReferrals.specialistId} = ${user.id} and ${expertReferrals.status} = 'pending')`;
-    return and(geo, referred)!;
-  }
-  return geo;
+    clause = and(geo, referred)!;
+  } else clause = geo;
+  // الحاقیهٔ ۲.۳۰.۰ — فعالِ دارای نقش سازمانی، پروندهٔ خودش را هم در همهٔ
+  // سطوح مدیریتی می‌بیند حتی اگر بیرون از محدودهٔ جغرافیایی نقش افزوده‌اش باشد.
+  if (user.role === "activist") return or(clause, eq(activists.userId, user.id))!;
+  return clause;
 }
 /** Manager group = capability-agnostic supervision roles; uses the effective
  *  (custom-role base) role so a custom role based on a manager role behaves
- *  like one. */
+ *  like one. With الحاقیهٔ ۲.۳۰.۰ the attached staff role wins effectiveRole,
+ *  so a dual-role account (activist + manager) is recognized here too. */
 export const isManager = (user: Pick<MaybeSessionUser, "effectiveRole" | "role">) => ["super_admin", "province_admin", "county_admin"].includes(user.effectiveRole ?? user.role);
+
+// الحاقیهٔ ۲.۳۰.۰ — فیلترهای SQL فهرست‌کردن حساب‌ها: با ستون staff_role، حساب
+// دوم‌نقشی (role=activist + staff_role) هم باید در فهرست مدیران/کارشناسان بیاید.
+export const MANAGER_ROLE_KEYS = ["super_admin", "province_admin", "county_admin"] as const;
+export const STAFF_ROLE_KEYS = ["province_admin", "county_admin", "reviewer", "specialist"] as const;
+export const EXPERT_ROLE_KEYS = ["reviewer", "specialist"] as const;
+export const managerAccountFilter = () => or(inArray(users.role, [...MANAGER_ROLE_KEYS]), inArray(users.staffRole, [...MANAGER_ROLE_KEYS]))!;
+export const expertAccountFilter = () => or(inArray(users.role, [...EXPERT_ROLE_KEYS]), inArray(users.staffRole, [...EXPERT_ROLE_KEYS]))!;
 // الحاقیهٔ ۲.۱۰.۴ — پروندهٔ «حذف‌شده از فهرست فعال» برای همهٔ اکشن‌ها و صفحات
 // کاری به‌صورت «پیدا نشد» برخورد می‌شود (همین یک گارد مرکزی، گردش‌کار، سابقه‌ها،
 // یادداشت‌ها و مدارک را قفل می‌کند)؛ تنها جزئیات پرونده برای مدیر کل — برای

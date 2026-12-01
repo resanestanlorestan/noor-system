@@ -32,8 +32,10 @@ export async function saveCaseCore(data: FormData): Promise<ActionState> {
   if (caseId && !existing) return { error: "پرونده پیدا نشد یا مجوز دسترسی ندارید." };
   if (existing && !["draft", "completing", "needs_correction"].includes(existing.application.status)) return { error: "این پرونده در وضعیت قابل ویرایش نیست." };
   const changeReason = field(data, "changeReason", 2000);
-  if (existing && user.effectiveRole !== "activist" && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
-  if (!existing && user.effectiveRole === "activist") {
+  // الحاقیهٔ ۲.۳۰.۰ — مالک‌محور: ویرایش پروندهٔ خودِ فعال (حتی با نقش سازمانی افزوده) دلیل نمی‌خواهد؛
+  // ویرایش سازمانیِ پروندهٔ دیگران دلیل لازم دارد.
+  if (existing && existing.activist.userId !== user.id && changeReason.length < 5) return { error: "برای ویرایش سازمانی، دلیل اصلاح را با حداقل ۵ نویسه وارد کنید." };
+  if (!existing && user.role === "activist") {
     const [own] = await db.select({ id: applications.id }).from(applications).innerJoin(activists, eq(applications.activistId, activists.id)).where(and(eq(activists.userId, user.id), isNull(applications.deletedAt))).limit(1);
     if (own) return { error: "برای حساب شما پرونده‌ای وجود دارد؛ آن را از فهرست پرونده‌ها باز کنید." };
   }
@@ -71,12 +73,14 @@ export async function saveCaseCore(data: FormData): Promise<ActionState> {
   const postalCode = normalizeDigits(field(data, "postalCode", 10)).replace(/\s/g, "");
   if (postalCode && !validPostalCode(postalCode)) return { error: "کد پستی باید ۱۰ رقم باشد." };
   const sourceInput = field(data, "source", 12);
-  const defaultSource = user.effectiveRole === "activist" ? "self" : isManager(user) ? "manager" : "expert";
+  // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی (فعال + سازمانی): هم ثبتِ خودش (self) و هم
+  // منابع سازمانی برایش مجاز است.
+  const defaultSource = user.role === "activist" ? "self" : isManager(user) ? "manager" : "expert";
   const source = (sourceInput || defaultSource) as "self" | "manager" | "expert" | "paper";
-  const allowedSources: string[] = user.effectiveRole === "activist" ? ["self"] : isManager(user) ? ["manager", "expert", "paper"] : ["expert", "paper"];
+  const allowedSources: string[] = [...(user.role === "activist" ? ["self"] : []), ...(isManager(user) ? ["manager", "expert", "paper"] : user.effectiveRole === "activist" ? [] : ["expert", "paper"])];
   if (!allowedSources.includes(source)) return { error: "منبع ثبت انتخاب‌شده معتبر نیست." };
   let provinceId = numeric(field(data, "provinceId", 10)), countyId = numeric(field(data, "countyId", 10));
-  if (user.effectiveRole !== "super_admin" && user.effectiveRole !== "activist") {
+  if (user.effectiveRole !== "super_admin" && source !== "self") {
     if (!user.provinceId) return { error: "محدوده جغرافیایی حساب شما مشخص نیست." };
     provinceId = provinceId || user.provinceId; countyId = countyId || user.countyId;
     if (provinceId !== user.provinceId || (user.countyId && countyId !== user.countyId)) return { error: "ثبت خارج از محدوده مجاز امکان‌پذیر نیست." };
@@ -205,7 +209,7 @@ export async function saveCaseCore(data: FormData): Promise<ActionState> {
         await tx.insert(auditLogs).values({ actorId: user.id, action: "update_draft", targetType: "application", targetId: existing.application.id });
         return existing.application.id;
       }
-      const [person] = await tx.insert(activists).values({ ...profile, userId: user.effectiveRole === "activist" ? user.id : null }).returning();
+      const [person] = await tx.insert(activists).values({ ...profile, userId: source === "self" ? user.id : null }).returning();
       if (chosen.length) await tx.insert(activistSpecialties).values(chosen.map((specialtyId) => ({ activistId: person.id, specialtyId })));
       if (detailRows.length) {
         const codeToId = new Map(found.map((row) => [row.code, row.id]));

@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { stashFlash } from "@/lib/flash";
@@ -71,7 +71,8 @@ async function advanceCase(data: FormData, target: "ready" | "pending", dest?: s
     await tx.insert(statusHistory).values({ applicationId: id, fromStatus: locked.application.status, toStatus: target, actorId: user.id, note: target === "ready" ? "کنترل کامل بودن و آماده‌سازی ارسال" : "ارسال پرونده برای بررسی" });
     await tx.insert(auditLogs).values({ actorId: user.id, action: target === "ready" ? "prepare_submission" : "submit", targetType: "application", targetId: id });
     if (target === "pending") {
-      const managers = await tx.select().from(users).where(and(inArray(users.role, ["super_admin", "province_admin", "county_admin"]), eq(users.active, true)));
+      // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی (فعال + نقش سازمانی) هم در فهرست مدیران می‌آید.
+      const managers = await tx.select().from(users).where(and(or(inArray(users.role, ["super_admin", "province_admin", "county_admin"]), inArray(users.staffRole, ["super_admin", "province_admin", "county_admin"])), eq(users.active, true)));
       const recipients = [...managers.filter((manager) => managerInScope(manager, locked.activist)).map((manager) => manager.id), locked.application.assignedExpertId, locked.application.createdBy].filter((recipient) => recipient !== user.id);
       // مرحله هفتم: مدیران استان/شهرستان در محدوده به‌همراه اعلان درون‌برنامه‌ای
       // و ایمیل، با پیامک هم آگاه می‌شوند تا بررسی با تأخیر افت نکند.

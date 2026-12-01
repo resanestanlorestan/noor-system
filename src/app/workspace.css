@@ -559,6 +559,12 @@
 .perm-pick input { margin-top:3px; accent-color:var(--success); }
 .custom-role-buttons { display:flex; align-items:center; gap:10px; justify-content:flex-start; }
 .custom-role-chip { display:inline-flex; align-items:center; gap:4px; background:var(--tint); color:var(--success); border:1px solid var(--line-strong); font-size:10px; font-weight:700; border-radius:20px; padding:2px 9px; }
+/* الحاقیهٔ ۲.۳۰.۰ — نمایش چند نقش روی یک حساب و سوییچ حذف نقش سازمانی افزوده */
+.role-cell { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.detach-staff-role { display:flex; align-items:flex-start; gap:10px; margin:13px 0; padding:12px 14px; border:1px solid var(--line-strong); border-radius:10px; background:var(--tint); cursor:pointer; }
+.detach-staff-role input { margin-top:3px; }
+.detach-staff-role span { display:flex; flex-direction:column; gap:3px; font-size:12px; }
+.detach-staff-role small { color:var(--muted-2); font-size:10px; line-height:1.9; }
 @media (max-width:640px) { .perm-pick-grid { grid-template-columns:1fr; } .custom-role-item { flex-direction:column; align-items:flex-start; } }
 
 /* --- Reminders page (Release 2.1) --- */
