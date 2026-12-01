@@ -287,16 +287,46 @@ export async function getSmsPanelCredit(config?: SmsConfig): Promise<{ credit: s
   return { credit: String(credit), source: cfg.source };
 }
 
-async function deliverSms(row: typeof messageOutbox.$inferSelect) {
-  const config = await resolveSmsSettings();
-  if (!config) throw new Error("پنل پیامکی تنظیم نشده است؛ پیام در حالت محلی ذخیره می‌شود");
-  if (config.provider === "payamak-panel") return sendSmsViaPayamakPanel(row.recipient, row.body, config);
+// الحاقیهٔ ۲.۳۰.۲ — خط WebOTP («‎@دامنه #کد») در پنل‌های اشتراکیِ دارای فیلتر
+// ضدلینک (مثل پیامک‌پنل) با InvalidData رد می‌شود؛ آزمون تولیدی ۲.۳۰.۱: متن با
+// دامنه → RetStatus=35 Value=14، بدون دامنه → ارسال موفق. حق تقدم با رسیدنِ خود
+// کد است؛ پس هنگام چنین ردی، بدون خط WebOTP دوباره تلاش می‌شود (ورود خودکار کد
+// صرفاً وقتی پنل دامنه را بپذیرد برمی‌گردد و هیچ تغییر دیگری لازم ندارد).
+const WEBOTP_LINE_RE = /\n?@[\w.-]+\s+#\w+\s*$/;
+
+/** Removes the trailing WebOTP line (if any) so the OTP body passes link filters. */
+export function stripWebotpLine(body: string): string {
+  return body.replace(WEBOTP_LINE_RE, "").trimEnd();
+}
+
+/** True when this row carries a WebOTP line and the panel rejected it as invalid data. */
+export function isWebotpRejection(error: unknown, body: string): boolean {
+  if (!WEBOTP_LINE_RE.test(body)) return false;
+  const message = String((error as Error)?.message || error || "");
+  return /RetStatus=35|InvalidData/i.test(message);
+}
+
+async function sendSmsViaKavenegar(to: string, body: string, config: SmsConfig) {
   const url = new URL(`https://api.kavenegar.com/v1/${config.secret}/sms/send.json`);
-  url.searchParams.set("receptor", row.recipient);
-  url.searchParams.set("message", row.body);
+  url.searchParams.set("receptor", to);
+  url.searchParams.set("message", body);
   if (config.sender) url.searchParams.set("sender", config.sender);
   const response = await fetch(url, { method: "GET" });
   if (!response.ok) throw new Error(`Kavenegar responded ${response.status}`);
+}
+
+async function deliverSms(row: typeof messageOutbox.$inferSelect) {
+  const config = await resolveSmsSettings();
+  if (!config) throw new Error("پنل پیامکی تنظیم نشده است؛ پیام در حالت محلی ذخیره می‌شود");
+  const send = (body: string) => config.provider === "payamak-panel"
+    ? sendSmsViaPayamakPanel(row.recipient, body, config)
+    : sendSmsViaKavenegar(row.recipient, body, config);
+  try {
+    return await send(row.body);
+  } catch (error) {
+    if (!isWebotpRejection(error, row.body)) throw error;
+    return await send(stripWebotpLine(row.body));
+  }
 }
 
 let delivering = false;

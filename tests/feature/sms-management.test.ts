@@ -11,7 +11,7 @@ import { saveSmsTemplateAction, resetSmsTemplateAction, toggleSmsTemplateAction,
 import { listSmsHistory, listSmsTemplates, smsCategoryTitle, smsHistoryTotals, smsTemplateTitle } from "@/lib/sms-admin";
 import { renderSmsBody, SMS_TEMPLATE_DEFS } from "@/lib/sms-templates";
 import { resolveSmsTemplate } from "@/lib/sms-admin";
-import { queueTemplateSms, resolveSmsSettings, smsReady } from "@/lib/messaging";
+import { isWebotpRejection, queueTemplateSms, resolveSmsSettings, smsReady, stripWebotpLine } from "@/lib/messaging";
 import { decryptSecret } from "@/lib/local-secrets";
 
 let f: Fixture;
@@ -142,5 +142,24 @@ describe("پنل مدیریت پیامک‌ها", () => {
     expect(["failed", "local"]).toContain(after.status);
     const logs = await db.select().from(s.auditLogs).where(eq(s.auditLogs.action, "resend_sms"));
     expect(logs.length).toBe(1);
+  });
+});
+
+// الحاقیهٔ ۲.۳۰.۲ — پنل اشتراکی متنِ دارای دامنه (خط WebOTP) را با InvalidData رد
+// می‌کند؛ تلاش دوبارهٔ بدون خط باید هم کد را برساند و هم خطای نامرتبط را دست‌نخورده بگذارد.
+describe("بازگشت بدون خط WebOTP روی رد پنل (۲.۳۰.۲)", () => {
+  const body = "کد تأیید ثبت‌نام شما در سامانه جامع فعالان قرآنی: ۴۸۲۹۱۰\nاعتبار این کد ۱۰ دقیقه است؛ آن را در اختیار هیچ‌کس قرار ندهید.\n@pouyafarhadi.ir #482910";
+  it("stripWebotpLine فقط خط پایانی WebOTP را برمی‌دارد", () => {
+    expect(stripWebotpLine(body)).toBe("کد تأیید ثبت‌نام شما در سامانه جامع فعالان قرآنی: ۴۸۲۹۱۰\nاعتبار این کد ۱۰ دقیقه است؛ آن را در اختیار هیچ‌کس قرار ندهید.");
+    expect(stripWebotpLine("متن بدون خط وب‌اوت‌پی")).toBe("متن بدون خط وب‌اوت‌پی");
+    expect(stripWebotpLine("متن\n@pouyafarhadi.ir #482910")).toBe("متن");
+  });
+  it("isWebotpRejection فقط برای متن دارای خط و خطای InvalidData/RetStatus=35", () => {
+    const rejection = new Error("PayamakPanel RetStatus=35 (InvalidData) Value=14");
+    expect(isWebotpRejection(rejection, body)).toBe(true);
+    expect(isWebotpRejection(new Error("PayamakPanel responded 500"), body)).toBe(false);
+    expect(isWebotpRejection(rejection, "متن بدون خط وب‌اوت‌پی")).toBe(false);
+    expect(isWebotpRejection(rejection, "متن\n@pouyafarhadi.ir 482910")).toBe(false);
+    expect(isWebotpRejection(new Error("پنل پیامکی تنظیم نشده است"), body)).toBe(false);
   });
 });
