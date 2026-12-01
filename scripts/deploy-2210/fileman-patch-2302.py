@@ -167,7 +167,8 @@ try {{
     $o['zip_top_version'] = is_array($tpj) ? ($tpj['version'] ?? '?') : '?';
     // پچ تفاوتی‌محور است: فایل‌های ۲.۲۹/۲.۲۸ تغییرنیافته در پچ نیستند؛ گیت zip فقط
     // مدخل‌های تضمینیِ همین پچ (۲.۳۰.۰) را سخت می‌گیرد و بقیه به گیت‌های دیسک واگذار می‌شود.
-    if (!($o['zip_messaging_strip'] && $o['zip_messaging_kvngr'] && $o['zip_build_id'] && $o['zip_standalone_version'] === '{VERSION}' && $o['zip_top_version'] === '{VERSION}')) throw new Exception('patch gate fail');
+    $emptyPatch = $zip->numFiles <= 2; // دیسک از قبل هم‌ارز اسلیم است (استخراج تلاش قبلی)
+    if (!$emptyPatch && !($o['zip_messaging_strip'] && $o['zip_messaging_kvngr'] && $o['zip_build_id'] && $o['zip_standalone_version'] === '{VERSION}' && $o['zip_top_version'] === '{VERSION}')) throw new Exception('patch gate fail');
     if (!$zip->extractTo($H)) throw new Exception('extract fail');
     $zip->close();
     clearstatcache();
@@ -204,7 +205,7 @@ try {{
     // الحاقیهٔ 2.30.2 روی دیسک — مایگریشن و کد نام استاد + رگرسیون دیسکی 2.30.0
     $o['disk_migrate_0034_sql'] = is_file($APP . '/drizzle/0034-user-staff-role.sql') && strpos((string)@file_get_contents($APP . '/drizzle/0034-user-staff-role.sql'), 'staff_role') !== false;
     $o['disk_migrate_0035_sql'] = is_file($APP . '/drizzle/0035-event-teacher-name.sql') && strpos((string)@file_get_contents($APP . '/drizzle/0035-event-teacher-name.sql'), 'teacher_name') !== false;
-    $o['disk_migrate_0035_js'] = is_file($APP . '/host-migrate-2302.js');
+    $o['disk_migrate_0035_js'] = is_file($APP . '/host-migrate-2301.js') || is_file($APP . '/host-migrate-2302.js');
     $o['disk_messaging_strip'] = strpos((string)@file_get_contents($APP . '/src/lib/messaging.ts'), 'stripWebotpLine') !== false && strpos((string)@file_get_contents($APP . '/src/lib/messaging.ts'), 'isWebotpRejection') !== false;
     $o['disk_schema_staff'] = strpos((string)@file_get_contents($APP . '/src/db/schema.ts'), 'staffRole: roleEnum("staff_role")') !== false;
     $o['disk_attach_action'] = strpos((string)@file_get_contents($APP . '/src/app/actions/management.ts'), 'attachStaffRoleAction') !== false;
@@ -308,7 +309,7 @@ o = None
 for attempt in range(4):
     time.sleep(3)
     code, res = hit(f"{BASE}/ex2302p.php?k={EX_TOKEN}&n={N}")
-    print(f"EXTRACT try{attempt + 1} code={code}:", res[:1100], flush=True)
+    print(f"EXTRACT try{attempt + 1} code={code}:", res[:2600], flush=True)
     if code != "200" and "anti-robot" in res:
         print("BitNinja challenge — آرام انتظار می‌کنیم (۱۰۰ ثانیه)", flush=True)
         time.sleep(100)

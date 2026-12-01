@@ -2,7 +2,7 @@
 # گام ۱ پچ ۲.۲۸.۱ — نقشهٔ md5 فایل‌های واقعی noor-system روی هاست
 # استاب PHP کوچک با Fileman::save_file_content ذخیره و فراخوانی می‌شود؛
 # خروجی JSON {مسیر نسبی: md5} در /tmp/host-md5-2302.json ذخیره می‌شود.
-import json, re, secrets, subprocess, sys
+import json, re, secrets, subprocess, sys, time
 
 CREDS = "/home/z/my-project/scripts/.cp-creds"
 JAR = "/tmp/cp-2302.jar"
@@ -49,25 +49,36 @@ echo json_encode($o, JSON_UNESCAPED_SLASHES);
 """
 stub_path = "/tmp/mh2302.php"
 open(stub_path, "w").write(STUB)
-r = subprocess.run(["curl", "-sk", "--max-time", "60", "-b", JAR,
-                    f"https://{HOST}:2083/{sess}/execute/Fileman/save_file_content",
-                    "-H", "User-Agent: Mozilla/5.0",
-                    "--data-urlencode", f"dir={HOME}/public_html",
-                    "--data-urlencode", "file=mh2302.php",
-                    "--data-urlencode", "utf8=1",
-                    "--data-urlencode", f"content@{stub_path}"],
-                   capture_output=True, text=True).stdout
+r = ""
+for attempt in range(6):
+    r = subprocess.run(["curl", "-sk", "--max-time", "60", "-b", JAR,
+                        f"https://{HOST}:2083/{sess}/execute/Fileman/save_file_content",
+                        "-H", "User-Agent: Mozilla/5.0",
+                        "--data-urlencode", f"dir={HOME}/public_html",
+                        "--data-urlencode", "file=mh2302.php",
+                        "--data-urlencode", "utf8=1",
+                        "--data-urlencode", f"content@{stub_path}"],
+                       capture_output=True, text=True).stdout
+    if '"status":1' in r: break
+    print(f"stub save try{attempt}:", r[:90], flush=True)
+    time.sleep(15 + 10 * attempt)
 if '"status":1' not in r:
     sys.exit(f"STUB_SAVE_FAIL: {r[:200]}")
 print("stub saved", flush=True)
 
 import urllib.request, urllib.error
 url = f"{BASE}/mh2302.php?k={TOK}"
-try:
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=300) as resp:
-        body = resp.read().decode()
-except Exception as e:
-    sys.exit(f"STUB_HIT_FAIL: {e}")
+body = ""
+for attempt in range(4):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=300) as resp:
+            body = resp.read().decode()
+        break
+    except Exception as e:
+        print(f"stub hit try{attempt}:", e, flush=True)
+        time.sleep(20 + 15 * attempt)
+if not body:
+    sys.exit("STUB_HIT_FAIL: no response after retries")
 subprocess.run(["curl", "-sk", "--max-time", "40", "-b", JAR,
                 f"https://{HOST}:2083/{sess}/execute/Fileman/delete",
                 "-H", "User-Agent: Mozilla/5.0",
