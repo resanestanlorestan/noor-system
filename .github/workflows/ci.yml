@@ -26,6 +26,8 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      - name: Generate ephemeral encryption key for this run (ممیزی امنیتی ۲.۳۱.۰)
+        run: echo "APP_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -47,9 +49,9 @@ jobs:
         run: npm test
         env:
           DATABASE_URL: postgresql://noor:noor_dev_2026@127.0.0.1:5432/noor_feature
-          APP_ENCRYPTION_KEY: 4f1bd9c73a5e2b8c6d90e7f4a1c3b5d8e9f0a2c4b6d8e0f2a4c6b8d0e2f4a6c8
+          APP_ENCRYPTION_KEY: ${{ env.APP_ENCRYPTION_KEY }}
       - name: Production build
         run: npm run build
         env:
           DATABASE_URL: postgresql://noor:noor_dev_2026@127.0.0.1:5432/noor_feature
-          APP_ENCRYPTION_KEY: 4f1bd9c73a5e2b8c6d90e7f4a1c3b5d8e9f0a2c4b6d8e0f2a4c6b8d0e2f4a6c8
+          APP_ENCRYPTION_KEY: ${{ env.APP_ENCRYPTION_KEY }}

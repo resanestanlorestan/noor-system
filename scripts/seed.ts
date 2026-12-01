@@ -3,7 +3,16 @@
  * admin account already exists. Run from the project root:
  *   env -u DATABASE_URL bun run scripts/seed.ts
  */
+// ممیزی امنیتی ۲.۳۱.۰ — حساب‌های آزمایشیِ رمزثابت هرگز در تولید ساخته نمی‌شوند:
+// اجرا فقط با NODE_ENV غیرتولیدی و روی پایگاه‌دادهٔ localhost مجاز است (اولویت ۱).
+if (process.env.NODE_ENV === "production") { console.error("SEED_BLOCKED: اجرای seed در محیط تولید ممنوع است."); process.exit(1); }
 import "dotenv/config";
+const dbUrl = process.env.DATABASE_URL || "";
+const localDb = dbUrl.startsWith("postgres") && (dbUrl.includes("@localhost") || dbUrl.includes("@127.0.0.1"));
+if (!localDb) {
+  console.error("SEED_BLOCKED: seed فقط روی پایگاه‌دادهٔ محلی اجرا می‌شود.");
+  process.exit(1);
+}
 import { scrypt as scryptCb, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import { mkdir, writeFile } from "node:fs/promises";

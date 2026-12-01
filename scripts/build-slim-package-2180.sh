@@ -69,7 +69,8 @@ if (!c.includes("embedded env loader")) {
 
 # 5) گاردهای بهداشتی — هیچ رازی نباید در بسته باشد
 echo "=== secret scan (must be empty) ==="
-grep -RIl '3p29A9ttKq' "$STAGE/noor-system" 2>/dev/null | head -5
+# ممیزی امنیتی ۲.۳۱.۰ — گیت ضد نشت رمز: الگوی کلی اعتبارنامه، بدون رمز صریح در مخزن
+grep -RIlE "CP_PASS='[^']+'" "$STAGE/noor-system" 2>/dev/null | head -5
 grep -RIl 'b28f680076c803aceb472d78baafc6f1' "$STAGE/noor-system" 2>/dev/null | head -5
 find "$STAGE/noor-system" -name '.env' -o -name '.env.*' | grep -v '.env.example' | head -5
 echo "=== scan done ==="

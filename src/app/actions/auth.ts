@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { auditLogs, users } from "@/db/schema";
-import { audit, clearFailures, createSession, endSession, getCurrentUser, hashPassword, isThrottled, recordFailure, throttleKey, verifyPassword } from "@/lib/auth";
+import { audit, clearFailures, createSession, endSession, getCurrentUser, hashPassword, isThrottled, progressiveDelay, recordFailure, throttleKey, verifyPassword } from "@/lib/auth";
 import { bootstrapCode, digest } from "@/lib/local-secrets";
 import { issueEmailVerificationToken } from "@/lib/email-tokens";
 import { issueMobileVerification, issuePendingVerificationToken, pendingMobileCodeRecentlyIssued, setPendingVerificationCookie } from "@/lib/mobile-verification";
@@ -13,7 +13,8 @@ import { normalizeIranMobile, deliverOutbox, emailVerificationEmail, queueEmail,
 import { validIranMobile, validEmailFormat, validPasswordFormat, PASSWORD_POLICY_ERROR } from "@/lib/validation";
 import { originUrl } from "@/lib/request-url";
 import { normalizeText } from "@/lib/format";
-import { clearPendingMfaToken, consumeRecoveryCode, createPendingMfaToken, getDecryptedMfaSecret, resolvePendingMfaToken, verifyTotp } from "@/lib/mfa";
+import { clearPendingMfaToken, consumeRecoveryCode, createPendingMfaToken, createPendingSecret, enableMfa, getDecryptedMfaSecret, mfaRequiredForAccount, resolvePendingMfaToken, verifyTotp } from "@/lib/mfa";
+import { clientIp } from "@/lib/request-url";
 import type { ActionState } from "@/lib/action-state";
 
 const field = (data: FormData, key: string) => String(data.get(key) || "").trim();
@@ -37,14 +38,24 @@ export async function loginAction(_state: ActionState, data: FormData): Promise<
   if (!identifier || identifier.length > 254 || !password || password.length > 128 || (!byMobile && !validEmailFormat(email)))
     return { error: "شماره موبایل یا ایمیل و گذرواژه را به‌درستی وارد کنید." };
   const key = await throttleKey(`login:${byMobile ? mobile : email}`);
-  if (await isThrottled(key)) return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید." };
+  // ممیزی امنیتی ۲.۳۱.۰ — نرخ‌گذاری دومرحله‌ای: کلید حساب (آستانهٔ ۵) + کلید IP
+  // (آستانهٔ ۳۰؛ XFF قابل جعل است و باید آستانهٔ بالاتری داشته باشد تا NAT
+  // مشترک‌ها را قفل نکند). هر دو گذرنده باشند تلاش پیش می‌رود.
+  const ipKey = await throttleKey(`login-ip:${await clientIp()}`);
+  if ((await isThrottled(key)) || (await isThrottled(ipKey))) {
+    await audit(null, "login_throttled", "session");
+    return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید." };
+  }
   const [user] = byMobile
     ? await db.select().from(users).where(eq(users.phone, mobile)).limit(1)
     : await db.select().from(users).where(eq(users.email, email)).limit(1);
   const invalidMessage = "شماره موبایل یا ایمیل، یا گذرواژه نادرست است یا حساب غیرفعال شده است.";
   const valid = await verifyPassword(password, user?.passwordHash || null);
   if (!valid || !user) {
-    await recordFailure(key); await audit(null, "login_failed", "session");
+    // تأخیر تصاعدی پس از هر شکست (حداکثر ~۳ ثانیه) — brute force را پرهزینه می‌کند.
+    await recordFailure(key); await recordFailure(ipKey, 30);
+    await progressiveDelay(key);
+    await audit(null, "login_failed", "session");
     return { error: invalidMessage };
   }
   if (!user.active) {
@@ -64,14 +75,23 @@ export async function loginAction(_state: ActionState, data: FormData): Promise<
       await setPendingVerificationCookie(token);
       redirect(`/register/verify/${token}`);
     }
-    await recordFailure(key); await audit(user.id, "login_failed", "session");
+    await recordFailure(key); await recordFailure(ipKey, 30); await audit(user.id, "login_failed", "session");
     return { error: invalidMessage };
   }
-  await clearFailures(key);
+  await clearFailures(key); await clearFailures(ipKey);
   if (user.mfaEnabled) {
     const mfaToken = await createPendingMfaToken(user.id);
     await audit(user.id, "mfa_challenge", "session");
     return { mfaToken };
+  }
+  // ممیزی امنیتی ۲.۳۱.۰ — اجبار MFA (اولویت ۲): مدیر کل/استان/شهرستان بدون
+  // MFA فعال، به‌جای نشست، به جریان الزام‌دار ثبت‌نام MFA می‌رود؛ نشست فقط پس
+  // از اثبات تصاحب اپلیکیشن احراز هویت (توکن TOTP) ساخته می‌شود.
+  if (mfaRequiredForAccount(user)) {
+    const mfaToken = await createPendingMfaToken(user.id);
+    const { secret, qrDataUrl } = await createPendingSecret(user.email ?? user.phone ?? user.id);
+    await audit(user.id, "mfa_enrollment_started", "session");
+    return { mfaToken, mfaEnroll: true, secret, qrDataUrl };
   }
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   await createSession(user.id); await audit(user.id, "login", "session");
@@ -84,8 +104,31 @@ export async function verifyMfaLoginAction(_state: ActionState, data: FormData):
   const userId = await resolvePendingMfaToken(mfaToken);
   if (!userId) return { error: "نشست تأیید دومرحله‌ای منقضی شده است؛ دوباره وارد شوید." };
   const key = await throttleKey(`mfa:${userId}`);
-  if (await isThrottled(key)) return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید." };
+  const ipKey = await throttleKey(`login-ip:${await clientIp()}`);
+  if ((await isThrottled(key)) || (await isThrottled(ipKey))) return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید." };
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  // ممیزی امنیتی ۲.۳۱.۰ — شاخهٔ ثبت‌نام اجباری MFA: حساب نقش‌دارِ بدون MFA
+  // همین‌جا با اثبات TOTP ثبت می‌کند و وارد می‌شود؛ بدون نقشِ الزام‌دار، نشستی ساخته نمی‌شود.
+  if (user?.active && !user.mfaEnabled) {
+    if (!mfaRequiredForAccount(user)) return { error: "حساب کاربری معتبر نیست." };
+    const enrollSecret = field(data, "secret").trim();
+    if (!/^[A-Z2-7]{16,}$/.test(enrollSecret)) {
+      const fresh = await createPendingSecret(user.email ?? user.phone ?? user.id);
+      return { error: "کد راه‌اندازی نامعتبر است؛ دوباره تلاش کنید.", mfaToken, mfaEnroll: true, secret: fresh.secret, qrDataUrl: fresh.qrDataUrl };
+    }
+    const enrollCode = code.replace(/[^\d]/g, "");
+    if (!(await verifyTotp(enrollSecret, enrollCode))) {
+      await recordFailure(key); await recordFailure(ipKey, 30); await audit(user.id, "mfa_failed", "session");
+      const fresh = await createPendingSecret(user.email ?? user.phone ?? user.id);
+      return { error: "کد شش‌رقمی نادرست است؛ دوباره تلاش کنید.", mfaToken, mfaEnroll: true, secret: fresh.secret, qrDataUrl: fresh.qrDataUrl };
+    }
+    await enableMfa(user.id, enrollSecret);
+    await audit(user.id, "enable_mfa", "user", user.id, "login_enrollment");
+    await clearFailures(key); await clearFailures(ipKey); await clearPendingMfaToken(mfaToken);
+    await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    await createSession(user.id); await audit(user.id, "login", "session", undefined, "mfa_enrolled");
+    redirect("/dashboard");
+  }
   if (!user?.active || !user.mfaEnabled) return { error: "حساب کاربری معتبر نیست." };
   const secret = await getDecryptedMfaSecret(user);
   const normalizedCode = code.replace(/[^\d-]/g, "");
@@ -116,6 +159,10 @@ export async function registerAction(_state: ActionState, data: FormData): Promi
   // OTP sent to the mobile is confirmed; without one (local/demo mode) the
   // previous activate-immediately behaviour is preserved.
   const otpRequired = await smsReady();
+  // ممیزی امنیتی ۲.۳۱.۰ (اولویت ۱) — بسته‌شدن به سمت امن: در تولید، حساب بدون
+  // تأیید پیامکی هرگز فعال نمی‌شود؛ اگر پنل پیامکی قطع باشد ثبت‌نام با پیام روشن
+  // رد می‌شود (در توسعه/آزمون رفتار پیشین حفظ می‌شود تا چرخهٔ محلی نشکند).
+  if (!otpRequired && process.env.NODE_ENV === "production") return { error: "ثبت‌نام در حال حاضر امکان‌پذیر نیست؛ لطفاً بعداً تلاش کنید یا با پشتیبانی تماس بگیرید." };
   let userId: string;
   try {
     const [created] = await db.insert(users).values({ fullName: names.fullName, firstName: names.firstName, lastName: names.lastName, email: email || null, passwordHash: await hashPassword(password), role: "activist", phone: mobile, active: !otpRequired }).returning({ id: users.id });

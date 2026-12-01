@@ -172,3 +172,12 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 /* Shared inline text link (dashboards, lists, auth forms). */
 .text-link { display: inline-flex; gap: 7px; align-items: center; color: var(--link); font-size: 10px; font-weight: 700; padding: 0; border: 0; background: none; }
 .text-link:hover { color: var(--link-hover); }
+
+/* ممیزی امنیتی ۲.۳۱.۰ — صفحهٔ اجباری ثبت‌نام MFA و فرم ثبت‌نام در جریان ورود */
+.mfa-setup-shell { min-height: 70vh; display: flex; align-items: flex-start; justify-content: center; padding: clamp(1rem, 4vw, 3rem); background: var(--bg, #eef3f9); }
+.mfa-setup-card { width: min(680px, 100%); background: var(--card, #fff); border: 1px solid var(--line, #dbe6f0); border-radius: 16px; padding: clamp(1.25rem, 4vw, 2rem); box-shadow: 0 10px 30px rgba(15, 45, 90, .08); }
+.mfa-setup-card h1 { font-size: clamp(1.15rem, 3vw, 1.5rem); margin: 0 0 .6rem; color: var(--ink, #12263f); }
+.mfa-setup-card p { margin: 0 0 1.25rem; color: var(--muted, #48607a); line-height: 1.9; font-size: .95rem; }
+.mfa-enroll-qr { display: flex; justify-content: center; margin: .5rem 0 1rem; }
+.mfa-enroll-qr img { border: 1px solid var(--line, #dbe6f0); border-radius: 12px; padding: 8px; background: #fff; }
+.mfa-secret-code { font-family: var(--font-mono, monospace); letter-spacing: .12em; font-size: 1.05rem; color: var(--ink, #12263f); }

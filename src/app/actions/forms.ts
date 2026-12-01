@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { formAnswers, formDefinitions, formDefinitionVersions, specialties, specialtyDetailOverrides } from "@/db/schema";
 import { audit, requireUser } from "@/lib/auth";
 import { can } from "@/lib/permissions";
+import { getCaseForUser } from "@/lib/data";
 import { field } from "@/lib/case-input";
 import { faNumber } from "@/lib/format";
 import { stashFlash } from "@/lib/flash";
@@ -249,15 +250,25 @@ export async function deleteFormAction(data: FormData): Promise<ActionState> {
   }
 }
 
-/** نسخه‌های منتشرشدهٔ یک فرم برای نمایش تاریخچه در داشبورد */
+/** نسخه‌های منتشرشدهٔ یک فرم برای نمایش تاریخچه در داشبورد — ممیزی امنیتی
+ *  ۲.۳۱.۰: اکشن خروجی «use server» بدون گارد یک نقطهٔ شبکه‌ای بی‌احراز بود؛
+ *  خواندن نسخه‌ها فقط برای دارندهٔ مجوز مدیریت فرم‌ها. */
 export async function listFormVersions(entityId: number) {
+  const viewer = await requireUser();
+  if (!(await can(viewer, "forms.manage"))) return [];
   const [def] = await db.select({ id: formDefinitions.id }).from(formDefinitions).where(and(eq(formDefinitions.entityType, "specialty"), eq(formDefinitions.entityId, entityId))).limit(1);
   if (!def) return [];
   return db.select({ version: formDefinitionVersions.version, publishedAt: formDefinitionVersions.publishedAt, config: formDefinitionVersions.config }).from(formDefinitionVersions).where(eq(formDefinitionVersions.definitionId, def.id)).orderBy(formDefinitionVersions.version);
 }
 
-/** بارگذاری پاسخ‌های ذخیره‌شدهٔ یک پرونده برای فرم‌های مشخص */
+/** بارگذاری پاسخ‌های ذخیره‌شدهٔ یک پرونده برای فرم‌های مشخص — ممیزی امنیتی
+ *  ۲.۳۱.۰ (IDOR بحرانی): پیش‌تر بدون هیچ گاردی، پاسخ‌های هر پرونده با UUID
+ *  قابل خواندن بود؛ حالا محدودهٔ همان کاربر (نقش/استان/شهرستان/مالکیت)
+ *  سمت سرور اعمال می‌شود. */
 export async function loadAnswersForCase(applicationId: string, definitionIds: number[]) {
+  const viewer = await requireUser();
+  const scoped = await getCaseForUser(viewer, applicationId);
+  if (!scoped) return new Map<number, { version: number; answers: Record<string, unknown> }>();
   if (!definitionIds.length) return new Map<number, { version: number; answers: Record<string, unknown> }>();
   const rows = await db.select({ definitionId: formAnswers.definitionId, version: formAnswers.version, answers: formAnswers.answers }).from(formAnswers).where(and(eq(formAnswers.applicationId, applicationId), inArray(formAnswers.definitionId, definitionIds)));
   return new Map(rows.map((row) => [row.definitionId, { version: row.version, answers: (row.answers || {}) as Record<string, unknown> }]));

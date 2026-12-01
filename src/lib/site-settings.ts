@@ -77,7 +77,9 @@ function sniffWebp(b: Buffer): SniffedLogo | null {
   return null;
 }
 
-const SVG_FORBIDDEN = ["<script", "javascript:", "onload=", "onerror=", "onclick=", "onmouseover=", "<!entity", "<foreignobject", "data:text/html", "data:image/svg+xml;base64"];
+// ممیزی امنیتی ۲.۳۱.۰ — فهرست سیاه SVG گسترده‌تر: handlerهای جاافتاده و
+// عناصر انیمیشن/ست که می‌توانند اجرای رویداد یا فیشینگ بسازند.
+const SVG_FORBIDDEN = ["<script", "javascript:", "onload=", "onerror=", "onclick=", "onmouseover=", "onfocusin=", "onfocus=", "onbegin=", "<!entity", "<foreignobject", "data:text/html", "data:image/svg+xml;base64", "<animate", "<set ", "<handler", "xlink:href=\"javascript", "&colon;", "&#58;"];
 
 function sniffSvg(b: Buffer): SniffedLogo | null {
   const head = b.subarray(0, Math.min(b.length, 8192)).toString("utf8").replace(/^\uFEFF/, "").trimStart().toLowerCase();

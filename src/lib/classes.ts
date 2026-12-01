@@ -677,10 +677,12 @@ export async function inviteNextWaitlist(classId: string, actorId: string | null
 }
 
 /** تأیید/رد ثبت‌نام توسط ادمین. */
-export async function decideRegistration(actor: SessionUser, registrationId: string, approve: boolean, note?: string): Promise<ClassFlowResult> {
+export async function decideRegistration(actor: SessionUser, registrationId: string, approve: boolean, note?: string, classId?: string): Promise<ClassFlowResult> {
   const result = await db.transaction(async (tx) => {
+    // ممیزی امنیتی ۲.۳۱.۰ (IDOR): اگر classId از کنش ادمین آمده، ثبت‌نام باید
+    // دقیقاً به همان کلاس تعلق داشته باشد؛ وگرنه رد (نوشتن بین‌دامنه‌ای ممنوع).
     const [reg] = await tx.select({ id: classRegistrations.id, classId: classRegistrations.classId, userId: classRegistrations.userId, status: classRegistrations.status })
-      .from(classRegistrations).where(eq(classRegistrations.id, registrationId)).for("update").limit(1);
+      .from(classRegistrations).where(classId ? and(eq(classRegistrations.id, registrationId), eq(classRegistrations.classId, classId)) : eq(classRegistrations.id, registrationId)).for("update").limit(1);
     if (!reg) return { ok: false, error: "ثبت‌نام یافت نشد." };
     const [cls] = await tx.select({ capacity: classes.capacity }).from(classes).where(eq(classes.id, reg.classId)).for("update").limit(1);
     if (approve) {
@@ -821,6 +823,12 @@ export async function cancelClass(actor: SessionUser, classId: string, reason?: 
 
 /** ارسال دستی ادمین به یک ثبت‌نام‌کننده (ارسال مجدد پیامک دعوت/اطلاع). */
 export async function sendManualSms(actor: SessionUser, classId: string, userId: string, text: string): Promise<ClassFlowResult> {
+  // ممیزی امنیتی ۲.۳۱.۰ (IDOR/هرزپیامک بین‌استانی): مقصد پیامک دستی باید
+  // ثبت‌نام‌کردهٔ همین کلاس یا استاد آن باشد؛ ارسال به شمارهٔ هر حساب کشور ممنوع.
+  const [enrolled] = await db.select({ id: classRegistrations.id }).from(classRegistrations)
+    .where(and(eq(classRegistrations.classId, classId), eq(classRegistrations.userId, userId), eq(classRegistrations.status, "registered"))).limit(1);
+  const [teacher] = await db.select({ id: classes.id }).from(classes).where(and(eq(classes.id, classId), eq(classes.teacherUserId, userId))).limit(1);
+  if (!enrolled && !teacher) return { ok: false, error: "کاربر مورد نظر در فهرست ثبت‌نام‌های این کلاس نیست." };
   const [person] = await db.select({ phone: users.phone, fullName: users.fullName }).from(users).where(eq(users.id, userId)).limit(1);
   const phone = person?.phone;
   if (!phone) return { ok: false, error: "شماره موبایلی برای این کاربر ثبت نشده است." };
@@ -847,6 +855,14 @@ export async function saveAttendance(actor: SessionUser, classId: string, sessio
     if (!ATTENDANCE_STATUSES.includes(entry.status)) return { ok: false, error: "وضعیت حضور نامعتبر است." };
     if (!isUuid(entry.userId)) return { ok: false, error: "شناسه کاربر نامعتبر است." };
   }
+  // ممیزی امنیتی ۲.۳۱.۰ (صحت داده): حضور فقط برای ثبت‌نام‌کرده‌های همین کلاس
+  // یا استاد آن ثبت می‌شود؛ ساخت ردیف حضور برای شناسهٔ دلخواه ممنوع است.
+  const eligible = new Set<string>();
+  for (const reg of await db.select({ userId: classRegistrations.userId }).from(classRegistrations).where(and(eq(classRegistrations.classId, classId), eq(classRegistrations.status, "registered")))) eligible.add(reg.userId);
+  const [teacherRow] = await db.select({ teacherUserId: classes.teacherUserId }).from(classes).where(eq(classes.id, classId)).limit(1);
+  if (teacherRow?.teacherUserId) eligible.add(teacherRow.teacherUserId);
+  const outsider = entries.find((entry) => !eligible.has(entry.userId));
+  if (outsider) return { ok: false, error: "یکی از کاربران در فهرست ثبت‌نام‌های این کلاس نیست." };
   let changed = 0;
   await db.transaction(async (tx) => {
     for (const entry of entries) {

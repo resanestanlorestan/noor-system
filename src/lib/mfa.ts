@@ -13,6 +13,12 @@ export function mfaRequiredForRole(role: AppUser["role"]) {
   return (mfaRequiredRoles as readonly string[]).includes(role);
 }
 
+/** ممیزی امنیتی ۲.۳۱.۰ — اجبار MFA بر پایهٔ حساب: نقش پایه «یا» نقش سازمانی
+ *  افزوده یکی از نقش‌های الزام‌دار باشد، MFA اجباری است (اولویت ۲). */
+export function mfaRequiredForAccount(user: Pick<AppUser, "role" | "staffRole">) {
+  return mfaRequiredForRole(user.role) || (!!user.staffRole && mfaRequiredForRole(user.staffRole));
+}
+
 export async function createPendingSecret(email: string) {
   const secret = generateSecret();
   const uri = generateURI({ issuer: "Noor Quranic Activists System", label: email, secret });

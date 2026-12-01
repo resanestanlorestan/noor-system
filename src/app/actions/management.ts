@@ -18,6 +18,17 @@ import type { UserRole } from "@/lib/constants";
 import { isUuid } from "@/lib/workflow-utils";
 const field = (data: FormData, key: string, max = 250) => normalizeText(String(data.get(key) || "")).slice(0, max);
 
+// ممیزی امنیتی ۲.۳۱.۰ (اصلاح ارتقای شرطی): دارندهٔ users.manage فقط در
+// محدودهٔ خودش حساب می‌سازد/ویرایش می‌کند — مدیر شهرستان به شهرستان خودش
+// قفل است؛ سایر نقش‌ها (حتی با مجوز ماتریسی) اجازهٔ مدیریت حساب ندارند.
+function staffTargetScope(actor: { effectiveRole: string; provinceId: number | null; countyId: number | null }, target: { provinceId: number | null; countyId: number | null; role: string }): string | null {
+  if (actor.effectiveRole === "super_admin") return null;
+  if (target.role === "super_admin" || target.role === "province_admin") return "حساب خارج از محدوده مدیریت شما است.";
+  if (actor.effectiveRole === "province_admin") return actor.provinceId && target.provinceId === actor.provinceId ? null : "حساب خارج از محدوده مدیریت شما است.";
+  if (actor.effectiveRole === "county_admin") return actor.provinceId && actor.countyId && target.provinceId === actor.provinceId && target.countyId === actor.countyId ? null : "حساب خارج از محدوده مدیریت شما است.";
+  return "حساب خارج از محدوده مدیریت شما است.";
+}
+
 export async function createStaffAction(_state: ActionState, data: FormData): Promise<ActionState> {
   const actor = await requireUser();
   if (!(await can(actor, "users.manage"))) return { error: "مجوز مدیریت کاربران ندارید." };
@@ -29,7 +40,10 @@ export async function createStaffAction(_state: ActionState, data: FormData): Pr
   if (firstName.length < 2 || lastName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email !== "" || !validPasswordFormat(password) || !allowed.includes(role)) return { error: "نام، نام خانوادگی، نقش و گذرواژه معتبر (حداقل ۸ نویسه با حروف بزرگ، کوچک و عدد) را بررسی کنید." };
   if (!validIranMobile(phone)) return { error: "شماره موبایل معتبر الزامی است؛ ورود کاربر با همین شماره انجام می‌شود. مانند ۰۹۱۲۳۴۵۶۷۸۹." };
   const rawProvince = Number(field(data, "provinceId", 10)); const rawCounty = Number(field(data, "countyId", 10));
-  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : (rawProvince || null); const countyId = rawCounty || null;
+  // ممیزی امنیتی ۲.۳۱.۰ — جغرافیای حسابِ تازه از خودِ سازنده قفل می‌شود؛
+  // مدیر شهرستان فقط در استان/شهرستان خودش می‌سازد (ورودی کلاینت معیار نیست).
+  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : actor.effectiveRole === "county_admin" ? actor.provinceId : (rawProvince || null);
+  const countyId = actor.effectiveRole === "county_admin" ? actor.countyId : rawCounty || null;
   if (!provinceId || (actor.effectiveRole === "province_admin" && rawProvince !== provinceId)) return { error: "استان مجاز را انتخاب کنید." };
   const [province] = await db.select({ id: provinces.id }).from(provinces).where(eq(provinces.id, provinceId)).limit(1);
   if (!province) return { error: "استان معتبر نیست." };
@@ -77,15 +91,19 @@ export async function updateStaffAction(_state: ActionState, data: FormData): Pr
   if (!(await can(actor, "users.manage")) || !isUuid(id) || id === actor.id) return { error: "ویرایش این حساب مجاز نیست." };
   const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
   // الحاقیهٔ ۲.۳۰.۰ — حساب دوم‌نقشی (فعال + نقش سازمانی افزوده) هم قابل ویرایش است؛
-  // محدودهٔ استان از province_id همان حساب (نقش افزوده) کنترل می‌شود.
-  if (!target || (!["province_admin", "county_admin", "reviewer", "specialist"].includes(target.role) && !target.staffRole) || (actor.effectiveRole === "province_admin" && (!actor.provinceId || target.provinceId !== actor.provinceId || (target.role === "province_admin" && !target.staffRole)))) return { error: "حساب خارج از محدوده مدیریت شما است." };
+  // ممیزی امنیتی ۲.۳۱.۰ — دامنهٔ هدف با قاعدهٔ یکپارچهٔ staffTargetScope
+  // کنترل می‌شود (مدیر شهرستان به شهرستان خودش قفل است؛ نقش‌های دیگر ممنوع).
+  const targetScopeRole = target?.staffRole ?? target?.role;
+  if (!target || (!["province_admin", "county_admin", "reviewer", "specialist"].includes(target.role) && !target.staffRole) || staffTargetScope(actor, { provinceId: target?.provinceId ?? null, countyId: target?.countyId ?? null, role: targetScopeRole ?? "" }) !== null) return { error: "حساب خارج از محدوده مدیریت شما است." };
   if (target.deletedAt) return { error: "این حساب به‌صورت امن حذف شده و قابل ویرایش نیست." };
   const firstName = field(data, "firstName", 80), lastName = field(data, "lastName", 100), role = field(data, "role", 30) as UserRole;
   const phone = normalizeDigits(String(data.get("phone") || "")).slice(0, 20);
   const fullName = normalizeText(`${firstName} ${lastName}`);
   const allowed: UserRole[] = actor.effectiveRole === "super_admin" ? ["province_admin", "county_admin", "reviewer", "specialist"] : ["county_admin", "reviewer", "specialist"];
   const rawProvince = Number(field(data, "provinceId", 10)), countyId = Number(field(data, "countyId", 10)) || null;
-  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : rawProvince || null;
+  // ممیزی امنیتی ۲.۳۱.۰ — جغرافیای مقصد برای مدیر شهرستان به محدودهٔ خودش قفل است.
+  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : actor.effectiveRole === "county_admin" ? actor.provinceId : rawProvince || null;
+  if (actor.effectiveRole === "county_admin" && countyId && countyId !== actor.countyId) return { error: "شهرستان خارج از محدوده مدیریت شما است." };
   if (firstName.length < 2 || lastName.length < 2 || !allowed.includes(role) || !provinceId || (actor.effectiveRole === "province_admin" && rawProvince !== provinceId)) return { error: "نام، نام خانوادگی، نقش و استان مجاز را بررسی کنید." };
   if (!validIranMobile(phone)) return { error: "شماره همراه معتبر الزامی است؛ ورود کاربر با همین شماره انجام می‌شود. مانند ۰۹۱۲۱۲۳۴۵۶۷." };
   const [province] = await db.select({ id: provinces.id }).from(provinces).where(eq(provinces.id, provinceId)).limit(1);
@@ -166,15 +184,20 @@ export async function attachStaffRoleAction(_state: ActionState, data: FormData)
   const allowed: UserRole[] = actor.effectiveRole === "super_admin" ? ["province_admin", "county_admin", "reviewer", "specialist"] : ["county_admin", "reviewer", "specialist"];
   if (!allowed.includes(role)) return { error: "نقش انتخاب‌شده در محدودهٔ مجاز شما نیست." };
   const rawProvince = Number(field(data, "provinceId", 10)); const countyId = Number(field(data, "countyId", 10)) || null;
-  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : (rawProvince || null);
+  // ممیزی امنیتی ۲.۳۱.۰ — انتقال حساب به استانِ دلخواه ممنوع؛ جغرافیای مقصد
+  // برای مدیر شهرستان به محدودهٔ خودش قفل می‌شود.
+  const provinceId = actor.effectiveRole === "province_admin" ? actor.provinceId : actor.effectiveRole === "county_admin" ? actor.provinceId : (rawProvince || null);
+  // ممیزی امنیتی ۲.۳۱.۰ — شهرستانِ نقش افزودهٔ مدیر شهرستان خودکار به محدودهٔ
+  // خودش قفل می‌شود (ورودی کلاینت صرفاً در همان محدوده پذیرفته می‌شود).
+  const scopedCountyId = actor.effectiveRole === "county_admin" ? actor.countyId : countyId;
   if (!provinceId || (actor.effectiveRole === "province_admin" && rawProvince !== provinceId)) return { error: "استان مجاز را انتخاب کنید." };
   const [province] = await db.select({ id: provinces.id }).from(provinces).where(eq(provinces.id, provinceId)).limit(1);
   if (!province) return { error: "استان معتبر نیست." };
-  if (countyId) {
-    const [county] = await db.select().from(counties).where(and(eq(counties.id, countyId), eq(counties.provinceId, provinceId))).limit(1);
+  if (scopedCountyId) {
+    const [county] = await db.select().from(counties).where(and(eq(counties.id, scopedCountyId), eq(counties.provinceId, provinceId))).limit(1);
     if (!county) return { error: "شهرستان با استان سازگار نیست." };
   }
-  if (role === "county_admin" && !countyId) return { error: "برای مدیر شهرستان انتخاب شهرستان الزامی است." };
+  if (role === "county_admin" && !scopedCountyId) return { error: "برای مدیر شهرستان انتخاب شهرستان الزامی است." };
   if (role === "province_admin" && countyId) return { error: "محدوده مدیر استانی باید کل استان باشد؛ شهرستان را انتخاب نکنید." };
   const rawCustomRole = field(data, "customRoleId", 40);
   let customRoleId: string | null = null;
@@ -208,7 +231,9 @@ export async function toggleUserAction(data: FormData) {
   if (!(await can(actor, "users.manage")) || !isUuid(id) || id === actor.id) redirect("/users?m=" + stashFlash("این عملیات مجاز نیست."));
   const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
   if (target?.deletedAt) redirect("/users?m=" + stashFlash("این حساب به‌صورت امن حذف شده است."));
-  if (!target || target.role === "super_admin" || (actor.effectiveRole === "province_admin" && (!actor.provinceId || target.provinceId !== actor.provinceId || (target.role === "province_admin" && !target.staffRole)))) redirect("/users?m=" + stashFlash("کاربر خارج از محدوده مجاز است."));
+  // ممیزی امنیتی ۲.۳۱.۰ — فعال/غیرفعال‌سازی نیز با قاعدهٔ یکپارچهٔ دامنه.
+  const toggleScopeRole = target?.staffRole ?? target?.role;
+  if (!target || target.role === "super_admin" || staffTargetScope(actor, { provinceId: target?.provinceId ?? null, countyId: target?.countyId ?? null, role: toggleScopeRole ?? "" }) !== null) redirect("/users?m=" + stashFlash("کاربر خارج از محدوده مجاز است."));
   if (target.active) {
     const [assigned] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.assignedExpertId, id), inArray(applications.status, ["pending", "specialist_review", "needs_correction", "ready"]))).limit(1);
     const [referral] = await db.select({ id: expertReferrals.id }).from(expertReferrals).where(and(eq(expertReferrals.specialistId, id), eq(expertReferrals.status, "pending"))).limit(1);

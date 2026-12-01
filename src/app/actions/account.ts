@@ -8,7 +8,7 @@ import { issueEmailVerificationToken, pendingVerificationRecentlyIssued } from "
 import { deliverOutbox, emailChangeEmail, localDeliveryMode, passwordChangedEmail, queueEmail } from "@/lib/messaging";
 import { originUrl } from "@/lib/request-url";
 import { validEmailFormat, validPasswordFormat, PASSWORD_POLICY_ERROR } from "@/lib/validation";
-import { createPendingSecret, disableMfa, enableMfa, verifyTotp } from "@/lib/mfa";
+import { consumeRecoveryCode, createPendingSecret, disableMfa, enableMfa, getDecryptedMfaSecret, mfaRequiredForAccount, verifyTotp } from "@/lib/mfa";
 import type { ActionState } from "@/lib/action-state";
 
 export async function changePasswordAction(_state: ActionState, data: FormData): Promise<ActionState> {
@@ -50,14 +50,15 @@ export async function changeEmailAction(_state: ActionState, data: FormData): Pr
 }
 
 export async function startMfaSetupAction(): Promise<ActionState> {
-  const user = await requireUser();
+  // راه‌اندازی MFA برای کاربری که هنوز MFA ندارد باید از گارد اجبار عبور کند.
+  const user = await requireUser({ allowPendingMfa: true });
   if (user.mfaEnabled) return { error: "احراز هویت دومرحله‌ای از قبل فعال است." };
   const { secret, qrDataUrl } = await createPendingSecret(user.email ?? user.phone ?? user.id);
   return { secret, qrDataUrl };
 }
 
 export async function confirmMfaSetupAction(_state: ActionState, data: FormData): Promise<ActionState> {
-  const user = await requireUser();
+  const user = await requireUser({ allowPendingMfa: true });
   if (user.mfaEnabled) return { error: "احراز هویت دومرحله‌ای از قبل فعال است." };
   const secret = String(data.get("secret") || "").trim();
   const code = String(data.get("code") || "").trim();
@@ -76,6 +77,15 @@ export async function disableMfaAction(_state: ActionState, data: FormData): Pro
   if (!user.mfaEnabled) return { error: "احراز هویت دومرحله‌ای فعال نیست." };
   const password = String(data.get("currentPassword") || "");
   if (!(await verifyPassword(password, user.passwordHash))) return { error: "گذرواژه فعلی نادرست است." };
+  // ممیزی امنیتی ۲.۳۱.۰ — غیرفعال‌سازی MFA برای نقش‌های الزام‌دار فقط با کد
+  // TOTP یا کد بازیابی؛ گذرواژه به‌تنهایی نشست مصادره‌شده را کافی نمی‌داند.
+  if (mfaRequiredForAccount(user)) {
+    const code = String(data.get("mfaCode") || "").replace(/[^\d-]/g, "");
+    const secret = await getDecryptedMfaSecret(user);
+    const totpOk = secret && /^\d{6}$/.test(code) && (await verifyTotp(secret, code));
+    const recoveryOk = /^\d{6}-\d{6}$/.test(code) && (await consumeRecoveryCode(user.id, code));
+    if (!totpOk && !recoveryOk) return { error: "برای غیرفعال‌سازی، کد شش‌رقمی اپلیکیشن یا یکی از کدهای بازیابی را وارد کنید." };
+  }
   await disableMfa(user.id);
   await audit(user.id, "disable_mfa", "user", user.id);
   return { success: "احراز هویت دومرحله‌ای غیرفعال شد." };

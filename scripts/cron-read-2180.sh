@@ -11,7 +11,10 @@ c=open('/tmp/state2180/spool.txt').read()
 print('  head:', c[:120].replace(chr(10),' | '))"
 
 echo "== [b] cron UI page =="
-CP_HOST='89.39.208.254'; CP_USER='epqoisdl'; CP_PASS='3p29A9ttKq'
+# ممیزی امنیتی ۲.۳۱.۰ — اعتبارنامه فقط از فایل محلیِ ردیابی‌نشده (رمز از مخزن حذف شد)
+CREDS_FILE="$(cd "$(dirname "$0")" && pwd)/.cp-creds"
+[ -r "$CREDS_FILE" ] || { echo "CREDS_MISSING: $CREDS_FILE" >&2; exit 1; }
+. "$CREDS_FILE"
 JAR=/tmp/cp-ui.jar; HDR=/tmp/cp-ui-h.txt
 rm -f "$JAR"
 curl -sk --max-time 40 -c "$JAR" -D "$HDR" -o /dev/null \

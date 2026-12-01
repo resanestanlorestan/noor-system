@@ -204,7 +204,8 @@ export async function assignExpertAction(data: FormData) {
 
 export async function uploadDocumentAction(id: string, _state: ActionState, data: FormData): Promise<ActionState> {
   const user = await requireUser(); const row = await getCaseForUser(user, id);
-  if (!row || !EDITABLE_STATUSES.includes(row.application.status as EditableStatus)) return { error: "بارگذاری در این وضعیت مجاز نیست." };
+  // ممیزی امنیتی ۲.۳۱.۰ — گارد صریح مجوز ویرایش (دفاع در عمق).
+  if (!row || !(await can(user, "cases.edit")) || !EDITABLE_STATUSES.includes(row.application.status as EditableStatus)) return { error: "بارگذاری در این وضعیت مجاز نیست." };
   // الحاقیهٔ ۲.۱۰.۰: قفل مراحل — مدرک تنها پس از تکمیل مراحل قبلی قابل
   // بارگذاری است؛ کنترل از روی دادهٔ واقعی سرور و ترتیب فعال مراحل انجام می‌شود.
   const facts = await loadCaseStepFacts(row.activist, row.application.status, id);
@@ -255,7 +256,8 @@ export async function uploadDocumentAction(id: string, _state: ActionState, data
  *  سایر مدارک در جدول activist_documents با docType=form_answer ثبت می‌گردد. */
 export async function uploadFormFileAction(id: string, _state: ActionState, data: FormData): Promise<ActionState> {
   const user = await requireUser(); const row = await getCaseForUser(user, id);
-  if (!row || !EDITABLE_STATUSES.includes(row.application.status as EditableStatus)) return { error: "بارگذاری در این وضعیت مجاز نیست." };
+  // ممیزی امنیتی ۲.۳۱.۰ — گارد صریح مجوز ویرایش (دفاع در عمق).
+  if (!row || !(await can(user, "cases.edit")) || !EDITABLE_STATUSES.includes(row.application.status as EditableStatus)) return { error: "بارگذاری در این وضعیت مجاز نیست." };
   const facts = await loadCaseStepFacts(row.activist, row.application.status, id);
   const plan = computeCaseSteps(facts);
   // الحاقیهٔ ۲.۲۵.۰ — فایل فیلد پویا می‌تواند به مرحلهٔ تخصص‌ها یا یک مرحلهٔ

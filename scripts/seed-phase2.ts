@@ -4,7 +4,15 @@
  * has a visible example. Idempotent — safe to re-run.
  * Usage:  env -u DATABASE_URL npx tsx scripts/seed-phase2.ts
  */
+// ممیزی امنیتی ۲.۳۱.۰ — گارد سخت تولید (اولویت ۱)
+if (process.env.NODE_ENV === "production") { console.error("SEED_BLOCKED: اجرای seed در محیط تولید ممنوع است."); process.exit(1); }
 import "dotenv/config";
+const dbUrl = process.env.DATABASE_URL || "";
+const localDb = dbUrl.startsWith("postgres") && (dbUrl.includes("@localhost") || dbUrl.includes("@127.0.0.1"));
+if (!localDb) {
+  console.error("SEED_BLOCKED: seed فقط روی پایگاه‌دادهٔ محلی اجرا می‌شود.");
+  process.exit(1);
+}
 import { randomUUID, scrypt as scryptCb, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import { mkdir, writeFile } from "node:fs/promises";

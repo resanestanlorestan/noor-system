@@ -5,10 +5,11 @@
 // تغییر/لغو و ارسال مجدد پیامک. همهٔ کنش‌های حساس در ممیزی ثبت می‌شوند.
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { toGregorian } from "jalaali-js";
 import { db } from "@/db";
 import { auditLogs, classSessions, classes, classesCounties, classesSpecialties } from "@/db/schema";
+import { sniffLogoImage } from "@/lib/site-settings";
 import { audit, requireUser } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { isUuid } from "@/lib/workflow-utils";
@@ -85,7 +86,11 @@ async function parsePoster(data: FormData): Promise<{ bytes?: Buffer; mime?: str
   if (!(file instanceof File) || file.size === 0) return {};
   if (file.size > MAX_POSTER_BYTES) return { error: "حجم پوستر باید کمتر از یک مگابایت باشد." };
   if (!POSTER_MIMES.includes(file.type)) return { error: "پوستر باید تصویر PNG یا JPG یا WebP باشد." };
-  return { bytes: Buffer.from(await file.arrayBuffer()), mime: file.type, name: file.name.slice(0, 180) };
+  // ممیزی امنیتی ۲.۳۱.۰ — تشخیص فرمت از بایت‌های واقعی؛ MIME کلاینت معیار نیست.
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const sniffed = sniffLogoImage(bytes);
+  if (!sniffed || !POSTER_MIMES.includes(sniffed.mime)) return { error: "پوستر باید تصویر PNG یا JPG یا WebP باشد." };
+  return { bytes, mime: sniffed.mime, name: file.name.slice(0, 180) };
 }
 
 /** ساخت/به‌روزرسانی کلاس + جلسات + شهرستان‌ها و گروه‌ها در یک تراکنش. */
@@ -250,7 +255,9 @@ export async function deleteSessionAction(_state: ActionState, data: FormData): 
   const classId = String(data.get("classId") || "");
   const sessionId = String(data.get("sessionId") || "");
   if (!(await canManageClass(actor, classId))) return { error: "دسترسی ندارید." };
-  await db.delete(classSessions).where(eq(classSessions.id, sessionId));
+  // ممیزی امنیتی ۲.۳۱.۰ (IDOR): شناسهٔ جلسه باید به همان کلاسِ بررسی‌شده تعلق
+  // داشته باشد؛ وگرنه جلسهٔ کلاسی در شهرستان/استان دیگر حذف می‌شد.
+  await db.delete(classSessions).where(and(eq(classSessions.id, sessionId), eq(classSessions.classId, classId)));
   await audit(actor.id, "class_session_delete", "class_session", sessionId, `class=${classId}`);
   revalidateClassPaths(classId);
   return { success: "جلسه حذف شد." };
@@ -304,7 +311,9 @@ export async function decideRegistrationAction(_state: ActionState, data: FormDa
   const approve = String(data.get("approve") || "") === "1";
   const note = String(data.get("note") || "").trim();
   if (!(await canManageClass(actor, classId))) return { error: "دسترسی ندارید." };
-  const result = await decideRegistration(actor, registrationId, approve, note);
+  // ممیزی امنیتی ۲.۳۱.۰ (IDOR): classId بررسی‌شده به هستهٔ تصمیم منتقل می‌شود
+  // تا ثبت‌نامِ کلاسِ دیگر (شهرستان/استان دیگر) تأیید/رد نشود.
+  const result = await decideRegistration(actor, registrationId, approve, note, classId);
   revalidateClassPaths(classId);
   return result.ok ? { success: approve ? "ثبت‌نام تأیید شد." : "ثبت‌نام رد شد." } : { error: result.error };
 }
