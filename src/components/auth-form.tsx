@@ -1,4 +1,12 @@
 "use client";
+// الحاقیهٔ ۲.۲۸.۳ — حفظ اطلاعات فرم ثبت‌نام پس از خطای گذرواژه: React 19 پس از
+// اتمام هر اکشن (حتی خطای اعتبارسنجی بدون ریدایرکت) فرم‌های uncontrolled را
+// ریست می‌کند و کاربر مجبور به واردکردن دوبارهٔ همه‌چیز می‌شد. حالا فیلدهای
+// مشخصات (نام، نام خانوادگی، موبایل، ایمیل) کنترل‌شده‌اند و از state محلی رندر
+// می‌شوند — با هیچ خطایی پاک نمی‌شوند — و فقط گذرواژه و تکرار آن پس از هر خطا
+// به‌صورت خودکار خالی می‌شوند (هرگز به‌صورت متن یا attribute از سرور برنمی‌گردند
+// و در هیچ ذخیره‌ای نمی‌مانند). خطای گذرواژه/تکرار با مارکر field اکشن به‌صورت
+// درون‌خطی کنار همان فیلد نمایش داده می‌شود؛ سایر خطاها در پایین فرم.
 import { useActionState, useState } from "react";
 import { ArrowLeft, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, ShieldCheck, Smartphone, UserRound } from "lucide-react";
 import { loginAction, registerAction, setupAction, verifyMfaLoginAction } from "@/app/actions/auth";
@@ -21,21 +29,37 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [state, action, pending] = useActionState(mode === "login" ? loginAction : mode === "register" ? registerAction : setupAction, initialActionState);
   const [showPassword, setShowPassword] = useState(false);
   const [dismissedMfaToken, setDismissedMfaToken] = useState<string | null>(null);
+  // الحاقیهٔ ۲.۲۸.۳ — مشخصات فرم ثبت‌نام/راه‌اندازی در state محلی می‌ماند؛
+  // گذرواژه‌ها هم کنترل‌شده‌اند ولی با الگوی رسمی مقایسهٔ state اکشن در رندر،
+  // پس از هر خطا خالی می‌شوند تا هیچ گذرواژه‌ای در فرم باقی نماند.
+  // hooks بی‌قید و قبل از early-return MFA (قانون ری‌اکت).
+  const profiled = mode !== "login";
+  const [profile, setProfile] = useState({ firstName: "", lastName: "", mobile: "", email: "" });
+  const [passwords, setPasswords] = useState({ password: "", confirmation: "" });
+  const [lastState, setLastState] = useState(state);
+  if (state !== lastState) {
+    setLastState(state);
+    if (profiled && state.error) setPasswords({ password: "", confirmation: "" });
+  }
   const activeMfaToken = mode === "login" && state.mfaToken && state.mfaToken !== dismissedMfaToken ? state.mfaToken : null;
   if (activeMfaToken) return <MfaChallengeForm mfaToken={activeMfaToken} onBack={() => setDismissedMfaToken(activeMfaToken)} />;
+  const setField = (key: keyof typeof profile) => (e: React.ChangeEvent<HTMLInputElement>) => setProfile((p) => ({ ...p, [key]: e.target.value }));
+  const setPassword = (key: "password" | "confirmation") => (e: React.ChangeEvent<HTMLInputElement>) => setPasswords((p) => ({ ...p, [key]: e.target.value }));
+  const inlineField = profiled && state.error && state.field === "password" ? "password" : profiled && state.error && state.field === "confirmation" ? "confirmation" : null;
+  const genericError = state.error && !inlineField ? state.error : null;
   return <form action={action} className="auth-form">
-    {mode !== "login" && <div className="auth-name-row">
-      <label>نام<div className="input-icon"><UserRound size={18} /><input name="firstName" autoComplete="given-name" placeholder="نام" required maxLength={80} /></div></label>
-      <label>نام خانوادگی<div className="input-icon"><UserRound size={18} /><input name="lastName" autoComplete="family-name" placeholder="نام خانوادگی" required maxLength={100} /></div></label>
+    {profiled && <div className="auth-name-row">
+      <label>نام<div className="input-icon"><UserRound size={18} /><input name="firstName" autoComplete="given-name" placeholder="نام" required maxLength={80} value={profile.firstName} onChange={setField("firstName")} /></div></label>
+      <label>نام خانوادگی<div className="input-icon"><UserRound size={18} /><input name="lastName" autoComplete="family-name" placeholder="نام خانوادگی" required maxLength={100} value={profile.lastName} onChange={setField("lastName")} /></div></label>
     </div>}
     {mode === "login"
       ? <label>شماره موبایل یا ایمیل<div className="input-icon"><UserRound size={18} /><input dir="ltr" name="identifier" autoComplete="username" placeholder="09123456789 یا example@email.com" required maxLength={254} /></div><small>ورود با شماره موبایل یا ایمیل حساب ممکن است.</small></label>
-      : <label>شماره موبایل<div className="input-icon"><Smartphone size={18} /><input dir="ltr" name="mobile" type="tel" autoComplete="tel" inputMode="tel" placeholder="09123456789" required maxLength={20} /></div><small>{mode === "register" ? "کد تأیید فعال‌سازی حساب به این شماره پیامک می‌شود و ورود بعدی نیز با همین شماره است." : "ورود بعدی مدیر با همین شماره انجام می‌شود."}</small></label>}
-    {mode !== "login" && <label>ایمیل (اختیاری)<div className="input-icon"><Mail size={18} /><input dir="ltr" name="email" type="email" autoComplete="email" placeholder="example@email.com — اختیاری" maxLength={254} /></div><small>بسیاری از کاربران ایمیل ندارند؛ ثبت آن اختیاری است و فقط برای اطلاع‌رسانی ایمیلی استفاده می‌شود.</small></label>}
-    <label>گذرواژه<div className="input-icon"><LockKeyhole size={18} /><input dir="ltr" name="password" type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} placeholder={mode === "login" ? "گذرواژه خود را وارد کنید" : "حداقل ۸ نویسه با حروف بزرگ، کوچک و عدد"} required maxLength={128} /><button type="button" className="reveal-password" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "پنهان کردن گذرواژه" : "نمایش گذرواژه"}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>{mode !== "login" && <small>{PASSWORD_POLICY_HINT}</small>}</label>
-    {mode !== "login" && <label>تکرار گذرواژه<div className="input-icon"><LockKeyhole size={18} /><input dir="ltr" name="confirmation" type={showPassword ? "text" : "password"} autoComplete="new-password" placeholder="گذرواژه را دوباره وارد کنید" required maxLength={128} /></div></label>}
+      : <label>شماره موبایل<div className="input-icon"><Smartphone size={18} /><input dir="ltr" name="mobile" type="tel" autoComplete="tel" inputMode="tel" placeholder="09123456789" required maxLength={20} value={profile.mobile} onChange={setField("mobile")} /></div><small>{mode === "register" ? "کد تأیید فعال‌سازی حساب به این شماره پیامک می‌شود و ورود بعدی نیز با همین شماره است." : "ورود بعدی مدیر با همین شماره انجام می‌شود."}</small></label>}
+    {profiled && <label>ایمیل (اختیاری)<div className="input-icon"><Mail size={18} /><input dir="ltr" name="email" type="email" autoComplete="email" placeholder="example@email.com — اختیاری" maxLength={254} value={profile.email} onChange={setField("email")} /></div><small>بسیاری از کاربران ایمیل ندارند؛ ثبت آن اختیاری است و فقط برای اطلاع‌رسانی ایمیلی استفاده می‌شود.</small></label>}
+    <label>گذرواژه<div className="input-icon"><LockKeyhole size={18} /><input dir="ltr" name="password" type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} placeholder={mode === "login" ? "گذرواژه خود را وارد کنید" : "حداقل ۸ نویسه با حروف بزرگ، کوچک و عدد"} required maxLength={128} value={mode === "login" ? undefined : passwords.password} onChange={mode === "login" ? undefined : setPassword("password")} aria-invalid={inlineField === "password" || undefined} /><button type="button" className="reveal-password" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "پنهان کردن گذرواژه" : "نمایش گذرواژه"}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>{profiled && <small>{PASSWORD_POLICY_HINT}</small>}{inlineField === "password" && <div className="form-error field-error" role="alert">{state.error}</div>}</label>
+    {profiled && <label>تکرار گذرواژه<div className="input-icon"><LockKeyhole size={18} /><input dir="ltr" name="confirmation" type={showPassword ? "text" : "password"} autoComplete="new-password" placeholder="گذرواژه را دوباره وارد کنید" required maxLength={128} value={passwords.confirmation} onChange={setPassword("confirmation")} aria-invalid={inlineField === "confirmation" || undefined} /></div>{inlineField === "confirmation" && <div className="form-error field-error" role="alert">{state.error}</div>}</label>}
     {mode === "setup" && <label>کد راه‌اندازی محلی<div className="input-icon"><LockKeyhole size={18} /><input dir="ltr" name="code" type="password" autoComplete="off" placeholder="کد موجود در فایل خصوصی" required maxLength={128} /></div></label>}
-    {state.error && <div className="form-error" role="alert">{state.error}</div>}
+    {genericError && <div className="form-error" role="alert">{genericError}</div>}
     <button className="primary-button auth-submit" disabled={pending}>{pending ? <><LoaderCircle size={18} className="spin" /> در حال پردازش...</> : <>{mode === "login" ? "ورود به سامانه" : mode === "register" ? "ایجاد حساب کاربری" : "ایجاد مدیر اولیه"}<ArrowLeft size={18} /></>}</button>
   </form>;
 }

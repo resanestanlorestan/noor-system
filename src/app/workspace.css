@@ -70,6 +70,8 @@
 .setup-note b { display:inline-block; font-size:10px; }
 .form-error, .form-success { padding:11px 13px; border-radius:10px; font-size:11px; line-height:1.9; }
 .form-error { background:var(--surface-2); border:1px solid var(--danger-line); color:var(--danger-soft); }
+/* الحاقیهٔ ۲.۲۸.۳ — خطای درون‌خطی فیلد (کنار گذرواژه) فشرده‌تر از خطای کلی فرم */
+.form-error.field-error { padding:8px 11px; margin-top:2px; font-size:10.5px; }
 .form-success { background:var(--chip); border:1px solid var(--line); color:var(--success); }
 
 /* Workspace */

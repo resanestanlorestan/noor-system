@@ -102,9 +102,11 @@ export async function registerAction(_state: ActionState, data: FormData): Promi
   const password = String(data.get("password") || ""); const confirmation = String(data.get("confirmation") || "");
   const mobile = normalizeIranMobile(field(data, "mobile"));
   if (email && !validEmailFormat(email)) return { error: "ایمیل اختیاری است؛ اما اگر وارد می‌کنید باید معتبر باشد." };
-  if (!validPasswordFormat(password)) return { error: PASSWORD_POLICY_ERROR };
+  // الحاقیهٔ ۲.۲۸.۳ — مارکر field برای نمایش خطا درون‌خطی کنار فیلد گذرواژه؛
+  // بقیهٔ اطلاعات فرم با فرم کنترل‌شده حفظ می‌شود و فقط گذرواژه‌ها پاک می‌شوند.
+  if (!validPasswordFormat(password)) return { error: PASSWORD_POLICY_ERROR, field: "password" };
   if (!validIranMobile(mobile)) return { error: "شماره موبایل معتبر وارد کنید؛ مانند ۰۹۱۲۳۴۵۶۷۸۹." };
-  if (password !== confirmation) return { error: "تکرار گذرواژه با گذرواژه یکسان نیست." };
+  if (password !== confirmation) return { error: "تکرار گذرواژه با گذرواژه یکسان نیست.", field: "confirmation" };
   const key = await throttleKey(`register:${email || mobile}`);
   const mobileKey = await throttleKey(`register-mobile:${mobile}`);
   if ((await isThrottled(key)) || (await isThrottled(mobileKey))) return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ بعداً دوباره تلاش کنید." };
@@ -149,8 +151,8 @@ export async function setupAction(_state: ActionState, data: FormData): Promise<
   const password = String(data.get("password") || ""); const code = field(data, "code");
   if (email && !validEmailFormat(email)) return { error: "ایمیل اختیاری است؛ اما اگر وارد می‌کنید باید معتبر باشد." };
   if (!validIranMobile(mobile)) return { error: "شماره موبایل معتبر مدیر سامانه را وارد کنید؛ ورود بعدی با همین شماره انجام می‌شود." };
-  if (!validPasswordFormat(password)) return { error: PASSWORD_POLICY_ERROR };
-  if (password !== String(data.get("confirmation") || "")) return { error: "تکرار گذرواژه یکسان نیست." };
+  if (!validPasswordFormat(password)) return { error: PASSWORD_POLICY_ERROR, field: "password" };
+  if (password !== String(data.get("confirmation") || "")) return { error: "تکرار گذرواژه یکسان نیست.", field: "confirmation" };
   const key = await throttleKey("setup");
   if (await isThrottled(key)) return { error: "تلاش‌های بیش از حد؛ ۱۵ دقیقه بعد دوباره تلاش کنید." };
   const expected = await bootstrapCode();
