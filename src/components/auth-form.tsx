@@ -12,30 +12,39 @@
 // صفحه خارج شد و برگشت، فقط گذرواژه‌ها را وارد کند؛ پس از ثبت‌نام موفق پاک
 // می‌شود و پس از هر خطا با مقدار تازه بازنویسی می‌شود.
 import { useActionState, useState } from "react";
-import { ArrowLeft, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, ShieldCheck, Smartphone, UserRound } from "lucide-react";
-import Image from "next/image";
-import { loginAction, registerAction, setupAction, verifyMfaLoginAction } from "@/app/actions/auth";
+import { ArrowLeft, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, MessageSquare, RefreshCw, ShieldCheck, Smartphone, UserRound } from "lucide-react";
+import { loginAction, registerAction, resendLoginOtpAction, setupAction, verifyLoginOtpAction, verifyMfaLoginAction } from "@/app/actions/auth";
 import { initialActionState } from "@/lib/action-state";
 import { PASSWORD_POLICY_HINT } from "@/lib/validation";
 
 const REGISTER_PROFILE_KEY = "noor-register-profile";
 
 type Mode = "login" | "register" | "setup";
-// ممیزی امنیتی ۲.۳۱.۰ — ثبت‌نام اجباری MFA در جریان ورود: مدیر بدون MFA
-// پس از گذرواژه، بارکد را می‌بیند و با کد اپلیکیشن هم‌زمان ثبت و وارد می‌شود.
-function MfaEnrollForm({ mfaToken, secret, qrDataUrl }: { mfaToken: string; secret: string; qrDataUrl: string }) {
-  const [state, action, pending] = useActionState(verifyMfaLoginAction, { mfaToken, secret, qrDataUrl });
-  const shownSecret = state.secret || secret;
-  const shownQr = state.qrDataUrl || qrDataUrl;
-  return <form action={action} className="auth-form">
-    <input type="hidden" name="mfaToken" value={state.mfaToken || mfaToken} />
-    <input type="hidden" name="secret" value={shownSecret} />
-    <div className="mfa-enroll-qr"><Image src={shownQr} alt="بارکد راه‌اندازی احراز هویت دومرحله‌ای" width={220} height={220} unoptimized /></div>
-    <label>کد راه‌اندازی (برای ورود دستی)<div className="input-icon"><ShieldCheck size={18} /><code dir="ltr" className="mfa-secret-code">{shownSecret}</code></div></label>
-    <label>کد شش‌رقمی اپلیکیشن<div className="input-icon"><ShieldCheck size={18} /><input dir="ltr" name="code" autoComplete="one-time-code" inputMode="numeric" placeholder="۱۲۳۴۵۶" required maxLength={6} autoFocus /></div><small>کد نمایش‌داده‌شده در اپلیکیشن احراز هویت را وارد کنید تا احراز هویت دومرحله‌ای فعال و وارد شوید.</small></label>
-    {state.error && <div className="form-error" role="alert">{state.error}</div>}
-    <button className="primary-button auth-submit" disabled={pending}>{pending ? <><LoaderCircle size={18} className="spin" /> در حال بررسی...</> : <>فعال‌سازی و ورود<ArrowLeft size={18} /></>}</button>
-  </form>;
+// الحاقیهٔ ۲.۳۲.۰ — گام دوم ورود پیامکی کاربران عادی: کد شش‌رقمی پیامک‌شده به
+// شمارهٔ حساب (نمایش ماسک‌شده) وارد و تأیید می‌شود؛ «ارسال دوبارهٔ کد» با
+// cooldown سمت سرور به‌صورت فرم جداگانه در همان کارت است.
+function SmsOtpForm({ otpToken, phoneMasked }: { otpToken: string; phoneMasked: string }) {
+  const [state, action, pending] = useActionState(verifyLoginOtpAction, { otpToken, phoneMasked });
+  const [resend, resendAction, resending] = useActionState(resendLoginOtpAction, {});
+  const token = state.otpToken || otpToken;
+  const masked = state.phoneMasked || phoneMasked;
+  return <div className="auth-otp-stack">
+    <form action={action} className="auth-form">
+      <input type="hidden" name="otpToken" value={token} />
+      <input type="hidden" name="phoneMasked" value={masked} />
+      <p className="otp-hint">کد شش‌رقمی به شمارهٔ <bdi dir="ltr">{masked}</bdi> پیامک شد. آن را در کادر زیر وارد کنید.</p>
+      <label>کد تأیید پیامکی<div className="input-icon"><MessageSquare size={18} /><input dir="ltr" name="code" autoComplete="one-time-code" inputMode="numeric" pattern="\d{6}" placeholder="۱۲۳۴۵۶" required maxLength={6} autoFocus /></div><small>کد ۱۰ دقیقه اعتبار دارد؛ برای امنیت حساب، آن را در اختیار هیچ‌کس قرار ندهید.</small></label>
+      {state.error && <div className="form-error" role="alert">{state.error}</div>}
+      <button className="primary-button auth-submit" disabled={pending}>{pending ? <><LoaderCircle size={18} className="spin" /> در حال بررسی...</> : <>تأیید و ورود<ArrowLeft size={18} /></>}</button>
+    </form>
+    <form action={resendAction} className="auth-form auth-otp-resend">
+      <input type="hidden" name="otpToken" value={token} />
+      <input type="hidden" name="phoneMasked" value={masked} />
+      {resend.success && <div className="form-success" role="status">{resend.success}</div>}
+      {resend.error && <div className="form-error" role="alert">{resend.error}</div>}
+      <button type="submit" className="text-link" disabled={resending}>{resending ? <><LoaderCircle size={16} className="spin" /> در حال ارسال...</> : <>ارسال دوبارهٔ کد<RefreshCw size={16} /></>}</button>
+    </form>
+  </div>;
 }
 function MfaChallengeForm({ mfaToken, onBack }: { mfaToken: string; onBack: () => void }) {
   const [state, action, pending] = useActionState(verifyMfaLoginAction, { mfaToken });
@@ -90,9 +99,9 @@ export function AuthForm({ mode }: { mode: Mode }) {
     }
   }
   const activeMfaToken = mode === "login" && state.mfaToken && state.mfaToken !== dismissedMfaToken ? state.mfaToken : null;
-  if (activeMfaToken && state.mfaEnroll && state.secret && state.qrDataUrl) {
-    return <MfaEnrollForm mfaToken={activeMfaToken} secret={state.secret} qrDataUrl={state.qrDataUrl} />;
-  }
+  // الحاقیهٔ ۲.۳۲.۰ — گام دوم پیامکی بر چالش TOTP تقدم دارد؛ هر دو فقط با
+  // مقدار تازهٔ همان درخواست ورود نمایش داده می‌شوند.
+  if (mode === "login" && state.otpToken) return <SmsOtpForm otpToken={state.otpToken} phoneMasked={state.phoneMasked || ""} />;
   if (activeMfaToken) return <MfaChallengeForm mfaToken={activeMfaToken} onBack={() => setDismissedMfaToken(activeMfaToken)} />;
   const setField = (key: keyof typeof profile) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;

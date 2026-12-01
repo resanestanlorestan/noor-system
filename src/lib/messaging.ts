@@ -199,6 +199,15 @@ export async function queueMobileVerificationSms(tx: QueueContext, phone: string
   await queueSms(tx, phone, body, { ...options, category: template.category, templateKey: template.key });
 }
 
+/** الحاقیهٔ ۲.۳۲.۰ — پیامک کد ورود دومرحله‌ای کاربران عادی: قالب login_otp بدون
+ *  خط WebOTP (پنل پیامک متنِ دارای دامنه را تا وایت‌لیست‌شدن دامنه رد می‌کند
+ *  و کد ورود باید همیشه می‌رسد). */
+export async function queueLoginOtpSms(tx: QueueContext, phone: string, code: string, options?: { userId?: string | null }) {
+  const template = await resolveSmsTemplate("login_otp", { code, app: "سامانه جامع فعالان قرآنی" });
+  if (!template) return;
+  await queueSms(tx, phone, template.body, { ...options, category: template.category, templateKey: template.key });
+}
+
 /** Password-reset OTP body (مرحله دوم) — same readability rules as the registration code. */
 export function passwordResetSms(code: string) {
   return {

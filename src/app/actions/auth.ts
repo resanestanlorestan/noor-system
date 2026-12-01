@@ -8,12 +8,12 @@ import { auditLogs, users } from "@/db/schema";
 import { audit, clearFailures, createSession, endSession, getCurrentUser, hashPassword, isThrottled, progressiveDelay, recordFailure, throttleKey, verifyPassword } from "@/lib/auth";
 import { bootstrapCode, digest } from "@/lib/local-secrets";
 import { issueEmailVerificationToken } from "@/lib/email-tokens";
-import { issueMobileVerification, issuePendingVerificationToken, pendingMobileCodeRecentlyIssued, setPendingVerificationCookie } from "@/lib/mobile-verification";
-import { normalizeIranMobile, deliverOutbox, emailVerificationEmail, queueEmail, queueMobileVerificationSms, smsReady } from "@/lib/messaging";
+import { consumeMobileCode, issueMobileVerification, issuePendingVerificationToken, maskMobile, pendingMobileCodeRecentlyIssued, setPendingVerificationCookie } from "@/lib/mobile-verification";
+import { normalizeIranMobile, deliverOutbox, emailVerificationEmail, queueEmail, queueLoginOtpSms, queueMobileVerificationSms, smsReady } from "@/lib/messaging";
 import { validIranMobile, validEmailFormat, validPasswordFormat, PASSWORD_POLICY_ERROR } from "@/lib/validation";
 import { originUrl } from "@/lib/request-url";
 import { normalizeText } from "@/lib/format";
-import { clearPendingMfaToken, consumeRecoveryCode, createPendingMfaToken, createPendingSecret, enableMfa, getDecryptedMfaSecret, mfaRequiredForAccount, resolvePendingMfaToken, verifyTotp } from "@/lib/mfa";
+import { clearPendingMfaToken, consumeRecoveryCode, createPendingMfaToken, getDecryptedMfaSecret, resolvePendingMfaToken, verifyTotp } from "@/lib/mfa";
 import { clientIp } from "@/lib/request-url";
 import type { ActionState } from "@/lib/action-state";
 
@@ -84,14 +84,32 @@ export async function loginAction(_state: ActionState, data: FormData): Promise<
     await audit(user.id, "mfa_challenge", "session");
     return { mfaToken };
   }
-  // ممیزی امنیتی ۲.۳۱.۰ — اجبار MFA (اولویت ۲): مدیر کل/استان/شهرستان بدون
-  // MFA فعال، به‌جای نشست، به جریان الزام‌دار ثبت‌نام MFA می‌رود؛ نشست فقط پس
-  // از اثبات تصاحب اپلیکیشن احراز هویت (توکن TOTP) ساخته می‌شود.
-  if (mfaRequiredForAccount(user)) {
-    const mfaToken = await createPendingMfaToken(user.id);
-    const { secret, qrDataUrl } = await createPendingSecret(user.email ?? user.phone ?? user.id);
-    await audit(user.id, "mfa_enrollment_started", "session");
-    return { mfaToken, mfaEnroll: true, secret, qrDataUrl };
+  // الحاقیهٔ ۲.۳۲.۰ — ورود دومرحله‌ای پیامکی برای حساب‌های کاربری عادی: نقش
+  // «فعال» بدون نقش سازمانی افزوده و بدون نقش سفارشی، پس از گذرواژه به کد
+  // پیامکی می‌رسد و نشست فقط با تأیید کد ساخته می‌شود (اثبات تصاحب شماره).
+  // مدیران و حساب‌های دارای نقش سازمانی/سفارشی مستقیم وارد می‌شوند (اجبار MFA
+  // ۲.۳۱.۰ به درخواست مالک فعلاً برداشته شد) و حساب با TOTP فعال همچنان چالش
+  // اپلیکیشن را می‌بیند.
+  const isPlainActivist = user.role === "activist" && !user.staffRole && !user.customRoleId;
+  if (isPlainActivist) {
+    if (user.phone && await smsReady()) {
+      const otpToken = await db.transaction(async (tx) => {
+        // کد فعالِ در جریان (مثلاً ارسال‌شدهٔ تازه) دوباره ارسال نمی‌شود؛
+        // کاربر همان کد را وارد می‌کند — سهمیهٔ پیامک و cooldown حفظ می‌شود.
+        if (!(await pendingMobileCodeRecentlyIssued(user.id))) {
+          const code = await issueMobileVerification(tx, user.id, user.phone!);
+          await queueLoginOtpSms(tx, user.phone!, code, { userId: user.id });
+        }
+        return createPendingMfaToken(user.id);
+      });
+      void deliverOutbox();
+      await audit(user.id, "login_otp_sent", "session");
+      return { otpToken, phoneMasked: maskMobile(user.phone) };
+    }
+    // بدون شماره یا بدون پنل پیامک: در تولید fail-closed، در توسعه ورود مستقیم
+    // تا چرخهٔ محلی نشکند (الگوی ثبت‌نام ۲.۳۱.۰).
+    if (process.env.NODE_ENV === "production")
+      return { error: "ارسال کد تأیید پیامکی در حال حاضر ممکن نیست؛ لطفاً بعداً تلاش کنید یا با پشتیبانی تماس بگیرید." };
   }
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   await createSession(user.id); await audit(user.id, "login", "session");
@@ -107,28 +125,6 @@ export async function verifyMfaLoginAction(_state: ActionState, data: FormData):
   const ipKey = await throttleKey(`login-ip:${await clientIp()}`);
   if ((await isThrottled(key)) || (await isThrottled(ipKey))) return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید." };
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  // ممیزی امنیتی ۲.۳۱.۰ — شاخهٔ ثبت‌نام اجباری MFA: حساب نقش‌دارِ بدون MFA
-  // همین‌جا با اثبات TOTP ثبت می‌کند و وارد می‌شود؛ بدون نقشِ الزام‌دار، نشستی ساخته نمی‌شود.
-  if (user?.active && !user.mfaEnabled) {
-    if (!mfaRequiredForAccount(user)) return { error: "حساب کاربری معتبر نیست." };
-    const enrollSecret = field(data, "secret").trim();
-    if (!/^[A-Z2-7]{16,}$/.test(enrollSecret)) {
-      const fresh = await createPendingSecret(user.email ?? user.phone ?? user.id);
-      return { error: "کد راه‌اندازی نامعتبر است؛ دوباره تلاش کنید.", mfaToken, mfaEnroll: true, secret: fresh.secret, qrDataUrl: fresh.qrDataUrl };
-    }
-    const enrollCode = code.replace(/[^\d]/g, "");
-    if (!(await verifyTotp(enrollSecret, enrollCode))) {
-      await recordFailure(key); await recordFailure(ipKey, 30); await audit(user.id, "mfa_failed", "session");
-      const fresh = await createPendingSecret(user.email ?? user.phone ?? user.id);
-      return { error: "کد شش‌رقمی نادرست است؛ دوباره تلاش کنید.", mfaToken, mfaEnroll: true, secret: fresh.secret, qrDataUrl: fresh.qrDataUrl };
-    }
-    await enableMfa(user.id, enrollSecret);
-    await audit(user.id, "enable_mfa", "user", user.id, "login_enrollment");
-    await clearFailures(key); await clearFailures(ipKey); await clearPendingMfaToken(mfaToken);
-    await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-    await createSession(user.id); await audit(user.id, "login", "session", undefined, "mfa_enrolled");
-    redirect("/dashboard");
-  }
   if (!user?.active || !user.mfaEnabled) return { error: "حساب کاربری معتبر نیست." };
   const secret = await getDecryptedMfaSecret(user);
   const normalizedCode = code.replace(/[^\d-]/g, "");
@@ -138,6 +134,61 @@ export async function verifyMfaLoginAction(_state: ActionState, data: FormData):
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   await createSession(user.id); await audit(user.id, "login", "session", undefined, "mfa");
   redirect("/dashboard");
+}
+
+/** الحاقیهٔ ۲.۳۲.۰ — گام دوم ورود پیامکی کاربران عادی: تطبیق کد شش‌رقمی با
+ *  کد صادرشدهٔ همان حساب (تک‌مصرف، سقف ۵ تلاش، انقضای ۱۰ دقیقه) و ساخت نشست. */
+export async function verifyLoginOtpAction(_state: ActionState, data: FormData): Promise<ActionState> {
+  const otpToken = field(data, "otpToken");
+  const phoneMasked = field(data, "phoneMasked");
+  const code = field(data, "code").replace(/\D/g, "");
+  if (!otpToken || !code) return { error: "کد شش‌رقمی پیامک‌شده را وارد کنید.", otpToken, phoneMasked };
+  const userId = await resolvePendingMfaToken(otpToken);
+  if (!userId) return { error: "نشست تأیید دومرحله‌ای منقضی شده است؛ دوباره وارد شوید." };
+  const key = await throttleKey(`login-otp:${userId}`);
+  const ipKey = await throttleKey(`login-ip:${await clientIp()}`);
+  if ((await isThrottled(key)) || (await isThrottled(ipKey))) return { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید.", otpToken, phoneMasked };
+  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  // فقط حساب کاربری عادی از این مسیر وارد می‌شود؛ نشستِ معلقِ نقش‌های دیگر
+  // (مثلاً از تغییر نقش میان دو گام) اینجا بی‌اعتبار است.
+  if (!user?.active || user.role !== "activist" || user.staffRole || user.customRoleId) return { error: "حساب کاربری معتبر نیست." };
+  const result = await db.transaction(async (tx) => consumeMobileCode(tx, user.id, code));
+  if (result.check !== "ok") {
+    await recordFailure(key); await recordFailure(ipKey, 30); await progressiveDelay(key);
+    await audit(user.id, "login_otp_failed", "session");
+    const message = result.check === "locked"
+      ? "کد تأیید به‌دلیل تلاش‌های ناموفق قفل شد؛ دوباره وارد شوید تا کد تازه بگیرید."
+      : result.check === "expired"
+        ? "کد منقضی شده است؛ دوباره وارد شوید تا کد تازه بگیرید."
+        : `کد نادرست است؛ ${result.remainingAttempts} تلاش دیگر باقی مانده است.`;
+    return { error: message, otpToken, phoneMasked };
+  }
+  await clearFailures(key); await clearFailures(ipKey); await clearPendingMfaToken(otpToken);
+  await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+  await createSession(user.id); await audit(user.id, "login", "session", undefined, "sms_otp");
+  redirect("/dashboard");
+}
+
+/** الحاقیهٔ ۲.۳۲.۰ — ارسال دوبارهٔ کد ورود پیامکی با همان نشست معلق؛ پس از
+ *  cooldown ۶۰ ثانیه‌ای کد تازه صادر و کد قبلی باطل می‌شود. */
+export async function resendLoginOtpAction(_state: ActionState, data: FormData): Promise<ActionState> {
+  const otpToken = field(data, "otpToken");
+  const phoneMasked = field(data, "phoneMasked");
+  const userId = await resolvePendingMfaToken(otpToken);
+  if (!userId) return { error: "نشست تأیید منقضی شده است؛ دوباره وارد شوید." };
+  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user?.active || user.role !== "activist" || user.staffRole || user.customRoleId) return { error: "حساب کاربری معتبر نیست." };
+  if (!user.phone) return { error: "شماره موبایلی برای این حساب ثبت نشده است؛ با پشتیبانی تماس بگیرید.", otpToken, phoneMasked };
+  if (await pendingMobileCodeRecentlyIssued(user.id))
+    return { error: "کد قبلاً ارسال شده است؛ حدود یک دقیقه دیگر می‌توانید کد تازه بگیرید.", otpToken, phoneMasked };
+  if (!(await smsReady())) return { error: "ارسال پیامک در حال حاضر ممکن نیست؛ کمی بعد دوباره تلاش کنید.", otpToken, phoneMasked };
+  await db.transaction(async (tx) => {
+    const code = await issueMobileVerification(tx, user.id, user.phone!);
+    await queueLoginOtpSms(tx, user.phone!, code, { userId: user.id });
+  });
+  void deliverOutbox();
+  await audit(user.id, "login_otp_resent", "session");
+  return { success: "کد تازه پیامک شد.", otpToken, phoneMasked };
 }
 
 export async function registerAction(_state: ActionState, data: FormData): Promise<ActionState> {

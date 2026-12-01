@@ -5,7 +5,7 @@ import { CheckCircle2, KeyRound, LoaderCircle, ShieldCheck, ShieldOff } from "lu
 import { confirmMfaSetupAction, disableMfaAction, startMfaSetupAction } from "@/app/actions/account";
 import { initialActionState } from "@/lib/action-state";
 
-export function MfaDisabledPanel({ required }: { required: boolean }) {
+export function MfaDisabledPanel({ required = false }: { required?: boolean }) {
   const [started, setStarted] = useState<{ secret: string; qrDataUrl: string } | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");

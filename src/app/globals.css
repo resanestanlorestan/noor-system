@@ -181,3 +181,10 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .mfa-enroll-qr { display: flex; justify-content: center; margin: .5rem 0 1rem; }
 .mfa-enroll-qr img { border: 1px solid var(--line, #dbe6f0); border-radius: 12px; padding: 8px; background: #fff; }
 .mfa-secret-code { font-family: var(--font-mono, monospace); letter-spacing: .12em; font-size: 1.05rem; color: var(--ink, #12263f); }
+
+/* الحاقیهٔ ۲.۳۲.۰ — گام دوم ورود پیامکی کاربران عادی */
+.auth-otp-stack { display: flex; flex-direction: column; gap: .9rem; width: 100%; }
+.otp-hint { margin: 0 0 .4rem; color: var(--muted, #48607a); font-size: .92rem; line-height: 1.9; }
+.otp-hint bdi { font-weight: 700; color: var(--ink, #12263f); }
+.auth-otp-resend { border-top: 1px dashed var(--line, #dbe6f0); padding-top: .9rem; }
+.auth-otp-resend .text-link { font-size: 12px; }

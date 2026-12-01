@@ -1,20 +1,20 @@
-// Feature tests for ممیزی امنیتی ۲.۳۱.۰ — اجبار MFA (جریان ورود + گارد
-// requireUser)، نرخ‌گذاری دومرحله‌ای ورود، بسته‌شدن ثبت‌نام بدون پنل پیامکی در
-// تولید، گاردهای IDOR (پاسخ‌های فرم، ثبت‌نام کلاس، پیامک دستی، حضور) و
-// allowlist دامنه (پ۳).
-import { beforeAll, afterEach, afterAll, describe, expect, it } from "vitest";
+// Feature tests for ممیزی امنیتی ۲.۳۱.۰ و الحاقیهٔ ۲.۳۲.۰ — نرخ‌گذاری
+// دومرحله‌ای ورود، بسته‌شدن ثبت‌نام بدون پنل پیامکی در تولید، ورود دومرحله‌ای
+// پیامکی کاربران عادی (گذرواژه → کد پیامک → نشست)، اختیاری‌شدن MFA با چالش
+// TOTP داوطلبانه، گاردهای IDOR (پاسخ‌های فرم، ثبت‌نام کلاس، پیامک دستی، حضور)
+// و allowlist دامنه (پ۳).
+import { beforeAll, afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import "./env";
 import { db } from "@/db";
 import * as s from "@/db/schema";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { createHmac } from "node:crypto";
 import { redirectOf, form, featureSeed, loginAs, logout, resetCaseData, closeDb, type Fixture } from "./helpers";
-import { loginAction, verifyMfaLoginAction } from "@/app/actions/auth";
+import { loginAction, verifyMfaLoginAction, verifyLoginOtpAction, resendLoginOtpAction } from "@/app/actions/auth";
 import { registerAction } from "@/app/actions/auth";
-import { disableMfaAction } from "@/app/actions/account";
+import { startMfaSetupAction, confirmMfaSetupAction, disableMfaAction } from "@/app/actions/account";
 import { listFormVersions, loadAnswersForCase } from "@/app/actions/forms";
 import { trustedOrigin } from "@/lib/request-url";
-import { mfaRequiredForAccount } from "@/lib/mfa";
 import { decideRegistration, saveAttendance, sendManualSms } from "@/lib/classes";
 import { createSession, hashPassword } from "@/lib/auth";
 import type { SessionUser } from "@/lib/auth";
@@ -44,9 +44,9 @@ function totpNow(secret: string): string {
   return (binary % 1_000_000).toString().padStart(6, "0");
 }
 
-async function insertStaffUser(email: string, role: "super_admin" | "province_admin" | "county_admin", provinceId: number | null, countyId: number | null) {
+async function insertUser(email: string, role: SessionUser["role"], provinceId: number | null, countyId: number | null, staffRole: SessionUser["staffRole"] = null) {
   const [created] = await db.insert(s.users).values({
-    fullName: "کاربر آزمون امنیت", firstName: "امنیت", lastName: "آزمون", email, role,
+    fullName: "کاربر آزمون امنیت", firstName: "امنیت", lastName: "آزمون", email, role, staffRole,
     phone: "0936" + String(Math.floor(1_000_000 + Math.random() * 8_999_999)),
     passwordHash: await hashPassword(PASSWORD),
     active: true, mobileVerifiedAt: new Date(), provinceId, countyId,
@@ -64,61 +64,40 @@ afterAll(async () => {
   await closeDb();
 });
 
-describe("اجبار MFA (۲.۳۱.۰ — اولویت ۲)", () => {
-  it("mfaRequiredForAccount نقش پایه و نقش افزوده را هر دو می‌پوشاند", () => {
-    expect(mfaRequiredForAccount({ role: "super_admin", staffRole: null })).toBe(true);
-    expect(mfaRequiredForAccount({ role: "province_admin", staffRole: null })).toBe(true);
-    expect(mfaRequiredForAccount({ role: "county_admin", staffRole: null })).toBe(true);
-    expect(mfaRequiredForAccount({ role: "activist", staffRole: null })).toBe(false);
-    expect(mfaRequiredForAccount({ role: "activist", staffRole: "county_admin" })).toBe(true);
-    expect(mfaRequiredForAccount({ role: "activist", staffRole: "reviewer" })).toBe(false);
-  });
-
-  it("ورود مدیر بدون MFA نشست نمی‌سازد؛ جریان ثبت‌نام با TOTP نشست می‌سازد", async () => {
-    const admin = await insertStaffUser(`enroll@${EMAIL_DOMAIN}`, "super_admin", null, null);
+describe("احراز هویت دومرحله‌ای اختیاری با چالش TOTP (۲.۳۲.۰)", () => {
+  it("فعال‌سازی داوطلبانه از تنظیمات حساب؛ ورود بعدی چالش TOTP می‌گیرد و غیرفعال‌سازی فقط با گذرواژه است", async () => {
+    const admin = await insertUser(`voluntary@${EMAIL_DOMAIN}`, "super_admin", null, null);
+    await createSession(admin.id);
+    const setup = await startMfaSetupAction();
+    expect(setup.secret).toBeTruthy();
+    expect(setup.qrDataUrl).toContain("data:image");
+    const confirmed = await confirmMfaSetupAction({}, form({ secret: setup.secret!, code: totpNow(setup.secret!) }));
+    expect(confirmed.success).toBeTruthy();
+    expect(confirmed.recoveryCodes).toHaveLength(8);
+    logout();
+    // نشستِ مرحلهٔ راه‌اندازی را از دیتابیس هم پاک می‌کنیم تا «چالش نشست نمی‌سازد»
+    // دقیق آزموده شود (خروجِ کمکی فقط کوکی را پاک می‌کند).
+    await db.delete(s.sessions).where(eq(s.sessions.userId, admin.id));
+    // ورود بعدی: چالش TOTP — بدون ثبت‌نام اجباری و بدون شاخهٔ mfaEnroll
     const challenge = await loginAction({}, form({ identifier: admin.email!, password: PASSWORD }));
-    expect(challenge.mfaEnroll).toBe(true);
     expect(challenge.mfaToken).toBeTruthy();
-    expect(challenge.secret).toBeTruthy();
-    expect(challenge.qrDataUrl).toContain("data:image");
+    expect(challenge.mfaEnroll).toBeUndefined();
+    expect(challenge.otpToken).toBeUndefined();
     const sessions = await db.select().from(s.sessions).where(eq(s.sessions.userId, admin.id));
     expect(sessions).toHaveLength(0);
-    const url = await redirectOf(() => verifyMfaLoginAction({}, form({
-      mfaToken: challenge.mfaToken!, secret: challenge.secret!, code: totpNow(challenge.secret!),
-    })));
+    const url = await redirectOf(() => verifyMfaLoginAction({}, form({ mfaToken: challenge.mfaToken!, code: totpNow(setup.secret!) })));
     expect(url).toBe("/dashboard");
-    const [after] = await db.select().from(s.users).where(eq(s.users.id, admin.id));
-    expect(after.mfaEnabled).toBe(true);
-    const created = await db.select().from(s.sessions).where(eq(s.sessions.userId, admin.id));
-    expect(created.length).toBe(1);
-    const codes = await db.select().from(s.mfaRecoveryCodes).where(eq(s.mfaRecoveryCodes.userId, admin.id));
-    expect(codes).toHaveLength(8);
-    // ورود بعدی: چالش TOTP (نه ثبت‌نام دوباره)
+    // غیرفعال‌سازی فقط با گذرواژهٔ فعلی (الزام کد TOTP وابسته به اجبار MFA برداشته شد)
     logout();
-    const second = await loginAction({}, form({ identifier: admin.email!, password: PASSWORD }));
-    expect(second.mfaToken).toBeTruthy();
-    expect(second.mfaEnroll).toBeUndefined();
-  });
-
-  it("غیرفعال‌سازی MFA برای نقش الزام‌دار فقط با کد TOTP انجام می‌شود", async () => {
-    const admin = await insertStaffUser(`disable@${EMAIL_DOMAIN}`, "province_admin", fixture.tehranProvinceId, null);
-    const setup = await loginAction({}, form({ identifier: admin.email!, password: PASSWORD }));
-    await redirectOf(() => verifyMfaLoginAction({}, form({
-      mfaToken: setup.mfaToken!, secret: setup.secret!, code: totpNow(setup.secret!),
-    })));
-    logout();
-    await createSession(admin.id); // نشستِ فعال برای آزمون غیرفعال‌سازی
-    const jarUser = admin as unknown as SessionUser;
-    const denied = await disableMfaAction({}, form({ currentPassword: PASSWORD }));
-    expect(denied.error).toContain("کد شش‌رقمی اپلیکیشن یا یکی از کدهای بازیابی");
-    const ok = await disableMfaAction({}, form({ currentPassword: PASSWORD, mfaCode: totpNow(setup.secret!) }));
+    await createSession(admin.id);
+    const ok = await disableMfaAction({}, form({ currentPassword: PASSWORD }));
     expect(ok.success).toBeTruthy();
-    const [after] = await db.select().from(s.users).where(eq(s.users.id, jarUser.id));
+    const [after] = await db.select().from(s.users).where(eq(s.users.id, admin.id));
     expect(after.mfaEnabled).toBe(false);
   });
 
   it("پنج شکست گذرواژه حساب را موقتاً قفل می‌کند (کلید حساب)", async () => {
-    const admin = await insertStaffUser(`throttle@${EMAIL_DOMAIN}`, "county_admin", fixture.tehranProvinceId, fixture.tehranCountyId);
+    const admin = await insertUser(`throttle@${EMAIL_DOMAIN}`, "county_admin", fixture.tehranProvinceId, fixture.tehranCountyId);
     for (let i = 0; i < 5; i++) {
       const attempt = await loginAction({}, form({ identifier: admin.email!, password: "WrongPass1" }));
       expect(attempt.error).toBeTruthy();
@@ -128,18 +107,119 @@ describe("اجبار MFA (۲.۳۱.۰ — اولویت ۲)", () => {
   });
 });
 
-describe("گارد requireUser در تولید (پوشش آزمونی NODE_ENV)", () => {
-  it("مدیر نقش‌دارِ بدون MFA در تولید به /mfa-setup هدایت می‌شود نه ورود", async () => {
-    const previous = process.env.NODE_ENV;
-    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
-    try {
-      await loginAs("super");
-      const url = await redirectOf(() => loadAnswersForCase(crypto.randomUUID(), []));
-      expect(url).toBe("/mfa-setup");
-    } finally {
-      const env = process.env as Record<string, string | undefined>;
-      if (previous === undefined) delete env.NODE_ENV; else env.NODE_ENV = previous;
+describe("ورود دومرحله‌ای پیامکی برای کاربر عادی (۲.۳۲.۰)", () => {
+  // SMS provider present ⇒ the OTP gate is active for this suite. The gateway
+  // itself is stubbed so deliverOutbox() never leaves the process. متغیرها فقط
+  // در همین describe تنظیم می‌شوند تا آزمون «بسته‌شدن ثبت‌نام» که پنل بدون تنظیم
+  // می‌خواهد، برهم نخورد.
+  beforeAll(() => {
+    delete process.env.PAYAMAK_PANEL_API_KEY;
+    delete process.env.KAVENEGAR_API_KEY;
+    process.env.PAYAMAK_PANEL_USERNAME = "feature-test";
+    process.env.PAYAMAK_PANEL_PASSWORD = "feature-test-pass";
+    vi.stubGlobal("fetch", (async () => Response.json({ RetStatus: 1, Value: "ok", StrRetStatus: "Successful" })) as typeof fetch);
+  });
+  afterAll(() => {
+    delete process.env.PAYAMAK_PANEL_USERNAME;
+    delete process.env.PAYAMAK_PANEL_PASSWORD;
+    vi.unstubAllGlobals();
+  });
+
+  const OTP_EMAIL_DOMAIN = "@otp-login.test";
+  const otpUserIds = async () => (await db.select({ id: s.users.id }).from(s.users).where(like(s.users.email, `%${OTP_EMAIL_DOMAIN}`))).map((r) => r.id);
+  const cleanupOtpUsers = async () => {
+    const ids = await otpUserIds();
+    if (!ids.length) return;
+    await db.delete(s.messageOutbox).where(inArray(s.messageOutbox.userId, ids));
+    await db.delete(s.mobileVerificationCodes).where(inArray(s.mobileVerificationCodes.userId, ids));
+    await db.delete(s.pendingMfaSessions).where(inArray(s.pendingMfaSessions.userId, ids));
+    await db.delete(s.sessions).where(inArray(s.sessions.userId, ids));
+    await db.delete(s.loginAttempts).where(inArray(s.loginAttempts.identityHash, ids.map((id) => `login-otp:${id}`).concat(ids.map((id) => `login:${id}`))));
+    await db.delete(s.auditLogs).where(inArray(s.auditLogs.actorId, ids));
+    await db.delete(s.users).where(inArray(s.users.id, ids));
+  };
+  const outboxSms = async (userId: string) =>
+    (await db.select().from(s.messageOutbox).where(and(eq(s.messageOutbox.userId, userId), eq(s.messageOutbox.channel, "sms")))).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const codeOf = (body: string) => body.match(/(\d{6})/)?.[1] ?? "";
+
+  afterEach(cleanupOtpUsers);
+
+  it("حساب نقش‌دار بدون گام پیامکی مستقیم وارد می‌شود؛ فعالِ با نقش سازمانی افزوده هم", async () => {
+    const admin = await insertUser(`staff${OTP_EMAIL_DOMAIN}`, "county_admin", fixture.tehranProvinceId, fixture.tehranCountyId);
+    const url = await redirectOf(() => loginAction({}, form({ identifier: admin.email!, password: PASSWORD })));
+    expect(url).toBe("/dashboard");
+    expect((await db.select().from(s.sessions).where(eq(s.sessions.userId, admin.id))).length).toBe(1);
+    logout();
+    const mixed = await insertUser(`mixed${OTP_EMAIL_DOMAIN}`, "activist", null, null, "reviewer");
+    const url2 = await redirectOf(() => loginAction({}, form({ identifier: mixed.email!, password: PASSWORD })));
+    expect(url2).toBe("/dashboard");
+    expect((await db.select().from(s.sessions).where(eq(s.sessions.userId, mixed.id))).length).toBe(1);
+  });
+
+  it("فعال عادی پس از گذرواژه کد پیامکی می‌گیرد و با تأیید کد وارد می‌شود", async () => {
+    const user = await insertUser(`plain${OTP_EMAIL_DOMAIN}`, "activist", null, null);
+    const state = await loginAction({}, form({ identifier: user.email!, password: PASSWORD }));
+    expect(state.otpToken).toBeTruthy();
+    expect(state.phoneMasked).toBe(user.phone!.slice(0, 4) + "***" + user.phone!.slice(-3));
+    expect(state.error).toBeUndefined();
+    // نشستی ساخته نشده و پیامک کد در صف بوده است
+    expect((await db.select().from(s.sessions).where(eq(s.sessions.userId, user.id))).length).toBe(0);
+    const messages = await outboxSms(user.id);
+    expect(messages.length).toBeGreaterThan(0);
+    const code = codeOf(messages.at(-1)!.body);
+    expect(code).toHaveLength(6);
+    expect(messages.at(-1)!.body).toContain("کد ورود");
+    // خط WebOTP ندارد — پنل پیامک متنِ دارای دامنه را رد می‌کند
+    expect(messages.at(-1)!.body).not.toContain("@");
+    const url = await redirectOf(() => verifyLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: state.phoneMasked!, code })));
+    expect(url).toBe("/dashboard");
+    expect((await db.select().from(s.sessions).where(eq(s.sessions.userId, user.id))).length).toBe(1);
+  });
+
+  it("کد اشتباه خطا می‌دهد و پس از پنج تلاش قفل می‌شود؛ کد تک‌مصرف است", async () => {
+    const user = await insertUser(`wrong${OTP_EMAIL_DOMAIN}`, "activist", null, null);
+    const state = await loginAction({}, form({ identifier: user.email!, password: PASSWORD }));
+    expect(state.otpToken).toBeTruthy();
+    const code = codeOf((await outboxSms(user.id)).at(-1)!.body);
+    for (let i = 0; i < 5; i++) {
+      const attempt = await verifyLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: "", code: "000000" }));
+      expect(attempt.error).toContain("نادرست است");
     }
+    // قفل دومرحله‌ای: قفل نرخ‌گذاری حساب (پنج شکست) جلوی تلاش‌های بعدی را می‌گیرد
+    const blocked = await verifyLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: "", code: "000000" }));
+    expect(blocked.error).toContain("بیش از حد مجاز");
+    // حتی کد درست هم در قفل عبور نمی‌کند
+    const stillBlocked = await verifyLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: "", code }));
+    expect(stillBlocked.error).toBeTruthy();
+    expect((await db.select().from(s.sessions).where(eq(s.sessions.userId, user.id))).length).toBe(0);
+    // کد درستِ همان نشست فقط یک‌بار مصرف است — کاربر تازه با کد تازه وارد می‌شود
+    const second = await insertUser(`reuse${OTP_EMAIL_DOMAIN}`, "activist", null, null);
+    const state2 = await loginAction({}, form({ identifier: second.email!, password: PASSWORD }));
+    const code2 = codeOf((await outboxSms(second.id)).at(-1)!.body);
+    expect(await redirectOf(() => verifyLoginOtpAction({}, form({ otpToken: state2.otpToken!, phoneMasked: "", code: code2 })))).toBe("/dashboard");    logout();
+    const reused = await verifyLoginOtpAction({}, form({ otpToken: state2.otpToken!, phoneMasked: "", code: code2 }));
+    expect(reused.error).toBeTruthy();
+  });
+
+  it("ارسال دوبارهٔ کد در cooldown خطا می‌دهد و پس از آن کد تازه می‌فرستد", async () => {
+    const user = await insertUser(`resend${OTP_EMAIL_DOMAIN}`, "activist", null, null);
+    const state = await loginAction({}, form({ identifier: user.email!, password: PASSWORD }));
+    const firstCode = codeOf((await outboxSms(user.id)).at(-1)!.body);
+    const tooSoon = await resendLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: state.phoneMasked! }));
+    expect(tooSoon.error).toContain("قبلاً ارسال شده");
+    // cooldown با قلاب زمان آزمون عبور می‌کند
+    const realDate = Date.now;
+    Date.now = () => realDate() + 2 * 60 * 1000;
+    try {
+      const resent = await resendLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: state.phoneMasked! }));
+      expect(resent.success).toContain("کد تازه");
+    } finally { Date.now = realDate; }
+    const messages = await outboxSms(user.id);
+    expect(messages.length).toBeGreaterThanOrEqual(2);
+    expect(codeOf(messages.at(-1)!.body)).not.toBe(firstCode);
+    // کد تازه وارد می‌کند
+    const url = await redirectOf(() => verifyLoginOtpAction({}, form({ otpToken: state.otpToken!, phoneMasked: "", code: codeOf(messages.at(-1)!.body) })));
+    expect(url).toBe("/dashboard");
   });
 });
 

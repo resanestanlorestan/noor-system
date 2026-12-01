@@ -52,3 +52,5 @@ scripts/deploy-2190/.rc-token
 # دادهٔ محلی پستگرس سندباکس و ورودی‌های کاربر — هرگز در مخزن نمی‌آیند
 .pgdata-test/
 upload/
+.pgdata/
+.pg-runtime/

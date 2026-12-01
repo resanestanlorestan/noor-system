@@ -8,16 +8,10 @@ import { decryptSecret, digest, encryptSecret } from "@/lib/local-secrets";
 import type { AppUser } from "@/lib/auth";
 
 const MFA_PURPOSE = "mfa-secret-v1";
-export const mfaRequiredRoles = ["super_admin", "province_admin", "county_admin"] as const;
-export function mfaRequiredForRole(role: AppUser["role"]) {
-  return (mfaRequiredRoles as readonly string[]).includes(role);
-}
-
-/** ممیزی امنیتی ۲.۳۱.۰ — اجبار MFA بر پایهٔ حساب: نقش پایه «یا» نقش سازمانی
- *  افزوده یکی از نقش‌های الزام‌دار باشد، MFA اجباری است (اولویت ۲). */
-export function mfaRequiredForAccount(user: Pick<AppUser, "role" | "staffRole">) {
-  return mfaRequiredForRole(user.role) || (!!user.staffRole && mfaRequiredForRole(user.staffRole));
-}
+// الحاقیهٔ ۲.۳۲.۰ — اجبار MFA (ممیزی ۲.۳۱.۰) به درخواست مالک سامانه فعلاً
+// برداشته شد: احراز هویت دومرحله‌ای اختیاری شد (فعال‌سازی/چالش TOTP و کدهای
+// بازیابی همان‌طور که بودند کار می‌کنند) و ورود دومرحله‌ای کاربران عادی به
+// کد پیامکی منتقل شد. توابع سیاستِ الزام حذف شده‌اند.
 
 export async function createPendingSecret(email: string) {
   const secret = generateSecret();

@@ -7,7 +7,6 @@ import { auditLogs, customRoles, loginAttempts, messageOutbox, sessions, users }
 import { digest } from "@/lib/local-secrets";
 import { IDLE_TIMEOUT_MS, isSessionIdle } from "@/lib/session-timeout";
 import { roleLabels, type UserRole } from "@/lib/constants";
-import { mfaRequiredForAccount } from "@/lib/mfa";
 
 const COOKIE = "noor_session";
 export type AppUser = typeof users.$inferSelect;
@@ -86,16 +85,12 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   // غلبه می‌کند؛ نقش سفارشی در صورت انتساب همچنان مبنای محدوده است.
   return { ...row.user, effectiveRole: (row.customBase ?? row.user.staffRole ?? row.user.role) as UserRole, customRoleLabel: row.customLabel ?? null };
 }
-// ممیزی امنیتی ۲.۳۱.۰ — اجبار MFA (اولویت ۲): هیچ دسترسی مدیریتی تا تکمیل
-// ثبت‌نام MFA باز نمی‌شود؛ کاربر نقش‌دارِ بدون MFA به صفحهٔ راه‌اندازی
-// هدایت می‌شود (خارج از گروه workspace تا حلقهٔ ریدایرکت نسازد) و همهٔ
-// اکشن‌ها با همین گارد، دورزدن از Server Action را هم می‌بندند.
-export async function requireUser(options?: { allowPendingMfa?: boolean }): Promise<SessionUser> {
+// الحاقیهٔ ۲.۳۲.۰ — ریدایرکت اجباری /mfa-setup (ممیزی ۲.۳۱.۰) برداشته شد:
+// MFA اختیاری است و ورود دومرحله‌ای کاربران عادی در خودِ loginAction با کد
+// پیامکی انجام می‌شود؛ requireUser فقط نشست معتبر را تضمین می‌کند.
+export async function requireUser(): Promise<SessionUser> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  // گارد دائمی فقط در تولید؛ در آزمون، پوشش با آزمون‌های جریان ورود (بدون نشست
-  // برای نقش‌دارِ بدون MFA) انجام می‌شود تا هارنس feature سبک بماند.
-  if (process.env.NODE_ENV === "production" && !options?.allowPendingMfa && mfaRequiredForAccount(user) && !user.mfaEnabled) redirect("/mfa-setup");
   return user;
 }
 export async function endSession() {
