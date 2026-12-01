@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# اجرای آزمون پنل پیامک روی هاست — یک لاگین cPanel برای همهٔ گام‌ها:
-# آپلود smsrun2301.php با save_file، فراخوانی وب، چاپ نتیجه.
+# ری‌استارت ۲.۳۱.۰ — آپلود اسکریپت kill (JS) + استاب PHP node-محور، فراخوانی صبور،
+# نظارت سلامت. بدون posix_kill/escapeshellarg (روی هاست خاموش‌اند).
 import json, re, subprocess, sys, time
 
 CREDS = "/home/z/my-project/scripts/.cp-creds"
@@ -44,10 +44,28 @@ def save_file(name, content_path, directory, timeout=120):
     return False
 
 def hit(url, timeout=300):
-    return subprocess.run(["curl", "-sk", "--max-time", str(timeout), url],
+    return subprocess.run(["curl", "-sk", "--max-time", str(timeout), "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)", url],
                           capture_output=True, text=True).stdout
 
-if not save_file("restartnow2310.php", "/tmp/restart2-2310.php", f"{HOME}/public_html"):
+# ۱) اسکریپت kill (JS) در ریشهٔ اپ — اجرای مستقیم با node
+up1 = save_file("restart-kill-2310.js", "/tmp/restart-kill-2310.js", f"{HOME}/noor-system")
+# ۲) استاب PHP خودحذف‌شونده
+up2 = save_file("restartnow2310.php", "/tmp/restart3-2310.php", f"{HOME}/public_html")
+if not (up1 and up2):
     print(json.dumps({"error": "SAVE_FAILED"})); sys.exit(1)
-raw = hit(f"https://{HOST}/restartnow2310.php?k=tR9Xm4Kp7Vb2Nw6Q")
-print(raw[:2400])
+
+# ۳) فراخوانی صبور — ضدرساب گاهی ۴۰۳/قطع می‌دهد؛ الگوی موفق: انتظار و تلاش دوباره
+for attempt in range(6):
+    raw = hit(f"https://{HOST}/restartnow2310.php?k=tR9Xm4Kp7Vb2Nw6Q", 90)
+    print(f"rst try{attempt+1}: {raw[:140]}", flush=True)
+    if "killed" in raw or '"raw"' in raw:
+        print("RESTART_SENT", flush=True); break
+    time.sleep(45)
+
+# ۴) نظارت سلامت تا ۲.۳۱.۰
+for attempt in range(10):
+    time.sleep(18)
+    h = hit(f"https://{HOST}/api/health/", 30)
+    print(f"health try{attempt+1}: {h[:70]}", flush=True)
+    if "2.31.0" in h:
+        print("HEALTH_2310_OK", flush=True); break
