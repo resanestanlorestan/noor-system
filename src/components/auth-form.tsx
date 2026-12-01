@@ -7,11 +7,17 @@
 // به‌صورت خودکار خالی می‌شوند (هرگز به‌صورت متن یا attribute از سرور برنمی‌گردند
 // و در هیچ ذخیره‌ای نمی‌مانند). خطای گذرواژه/تکرار با مارکر field اکشن به‌صورت
 // درون‌خطی کنار همان فیلد نمایش داده می‌شود؛ سایر خطاها در پایین فرم.
+// الحاقیهٔ ۲.۲۹.۰ — «ادامهٔ ثبت‌نام»: مشخصات فرم (بدون هیچ گذرواژه‌ای) در
+// sessionStorage همین مرورگر هم ذخیره می‌شود تا اگر کاربر پیش از ارسال فرم از
+// صفحه خارج شد و برگشت، فقط گذرواژه‌ها را وارد کند؛ پس از ثبت‌نام موفق پاک
+// می‌شود و پس از هر خطا با مقدار تازه بازنویسی می‌شود.
 import { useActionState, useState } from "react";
 import { ArrowLeft, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, ShieldCheck, Smartphone, UserRound } from "lucide-react";
 import { loginAction, registerAction, setupAction, verifyMfaLoginAction } from "@/app/actions/auth";
 import { initialActionState } from "@/lib/action-state";
 import { PASSWORD_POLICY_HINT } from "@/lib/validation";
+
+const REGISTER_PROFILE_KEY = "noor-register-profile";
 
 type Mode = "login" | "register" | "setup";
 function MfaChallengeForm({ mfaToken, onBack }: { mfaToken: string; onBack: () => void }) {
@@ -37,17 +43,53 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [profile, setProfile] = useState({ firstName: "", lastName: "", mobile: "", email: "" });
   const [passwords, setPasswords] = useState({ password: "", confirmation: "" });
   const [lastState, setLastState] = useState(state);
+  // بازیابی یک‌بارهٔ مشخصات ذخیره‌شده در اولین رندر کلاینت (هرگز گذرواژه؛
+  // سمت سرور sessionStorage وجود ندارد و بدون مقدار ذخیره‌شده چیزی نمی‌آید).
+  // الگوی رسمی «چک و ست در رندر» با state، نه ref (قانون react-hooks).
+  const [restored, setRestored] = useState(false);
+  if (profiled && !restored) {
+    setRestored(true);
+    if (typeof window !== "undefined") {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem(REGISTER_PROFILE_KEY) || "null");
+        if (saved && typeof saved === "object") {
+          const next = {
+            firstName: String(saved.firstName ?? "").slice(0, 80),
+            lastName: String(saved.lastName ?? "").slice(0, 100),
+            mobile: String(saved.mobile ?? "").slice(0, 20),
+            email: String(saved.email ?? "").slice(0, 254),
+          };
+          if (next.firstName || next.lastName || next.mobile || next.email) setProfile(next);
+        }
+      } catch { /* خرابی ذخیره‌سازی اهمیتی ندارد */ }
+    }
+  }
   if (state !== lastState) {
     setLastState(state);
-    if (profiled && state.error) setPasswords({ password: "", confirmation: "" });
+    if (profiled && state.error) {
+      setPasswords({ password: "", confirmation: "" });
+      // مشخصات همان لحظه در sessionStorage تازه می‌شود تا رفرش/برگشت هم حفظشان کند.
+      try { window.sessionStorage.setItem(REGISTER_PROFILE_KEY, JSON.stringify(profile)); } catch { /* بی‌اهمیت */ }
+    }
   }
   const activeMfaToken = mode === "login" && state.mfaToken && state.mfaToken !== dismissedMfaToken ? state.mfaToken : null;
   if (activeMfaToken) return <MfaChallengeForm mfaToken={activeMfaToken} onBack={() => setDismissedMfaToken(activeMfaToken)} />;
-  const setField = (key: keyof typeof profile) => (e: React.ChangeEvent<HTMLInputElement>) => setProfile((p) => ({ ...p, [key]: e.target.value }));
+  const setField = (key: keyof typeof profile) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setProfile((p) => ({ ...p, [key]: value }));
+    if (!profiled) return;
+    try {
+      const next = { ...JSON.parse(window.sessionStorage.getItem(REGISTER_PROFILE_KEY) || "{}"), [key]: value };
+      window.sessionStorage.setItem(REGISTER_PROFILE_KEY, JSON.stringify(next));
+    } catch { /* بی‌اهمیت */ }
+  };
   const setPassword = (key: "password" | "confirmation") => (e: React.ChangeEvent<HTMLInputElement>) => setPasswords((p) => ({ ...p, [key]: e.target.value }));
   const inlineField = profiled && state.error && state.field === "password" ? "password" : profiled && state.error && state.field === "confirmation" ? "confirmation" : null;
   const genericError = state.error && !inlineField ? state.error : null;
-  return <form action={action} className="auth-form">
+  return <form action={profiled ? (formData) => { // الحاقیهٔ ۲.۲۹.۰ — با ارسال موفق، ذخیرهٔ مشخصات پاک می‌شود؛ خطا در رندر بازنویسی‌اش می‌کند.
+    try { window.sessionStorage.removeItem(REGISTER_PROFILE_KEY); } catch { /* بی‌اهمیت */ }
+    action(formData);
+  } : action} className="auth-form">
     {profiled && <div className="auth-name-row">
       <label>نام<div className="input-icon"><UserRound size={18} /><input name="firstName" autoComplete="given-name" placeholder="نام" required maxLength={80} value={profile.firstName} onChange={setField("firstName")} /></div></label>
       <label>نام خانوادگی<div className="input-icon"><UserRound size={18} /><input name="lastName" autoComplete="family-name" placeholder="نام خانوادگی" required maxLength={100} value={profile.lastName} onChange={setField("lastName")} /></div></label>

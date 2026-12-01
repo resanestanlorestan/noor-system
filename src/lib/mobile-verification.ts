@@ -13,6 +13,35 @@ export const MOBILE_CODE_TTL_MS = 10 * 60 * 1000;
 export const MOBILE_CODE_MAX_ATTEMPTS = 5;
 export const MOBILE_RESEND_COOLDOWN_MS = 60 * 1000;
 export const PENDING_VERIFICATION_TTL_MS = 30 * 60 * 1000;
+// الحاقیهٔ ۲.۲۹.۰ — «ادامهٔ ثبت‌نام»: توکن نشست تأیید معلق در یک کوکی httpOnly
+// هم نگه داشته می‌شود تا اگر کاربر برای دیدن پیامک از صفحه خارج شد و برگشت،
+// /register او را بدون شروع مجدد به همان گام تأیید برگرداند. کوکی فقط همین
+// توکن بیرر را حمل می‌کند (که خودش در نشانی صفحه هم هست) و هیچ نشست ورودی
+// نمی‌سازد؛ انقضای آن با انقضای سمت سرور هم‌تراز است.
+export const PENDING_VERIFICATION_COOKIE = "noor_pending_verify";
+
+/** Sets the pending-verification cookie in request scope; outside a request
+ *  (feature tests) cookies() throws — there the URL token alone is used. */
+export async function setPendingVerificationCookie(token: string) {
+  try {
+    const jar = await import("next/headers").then((m) => m.cookies());
+    jar.set(PENDING_VERIFICATION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: Math.floor(PENDING_VERIFICATION_TTL_MS / 1000),
+    });
+  } catch { /* بدون درخواست فعال (آزمون) کوکی معنا ندارد؛ توکن در نشانی می‌ماند */ }
+}
+
+/** Removes the pending-verification cookie; same request-scope tolerance. */
+export async function clearPendingVerificationCookie() {
+  try {
+    const jar = await import("next/headers").then((m) => m.cookies());
+    jar.delete(PENDING_VERIFICATION_COOKIE);
+  } catch { /* خارج از درخواست — بی‌اثر */ }
+}
 
 type CodeContext = Pick<typeof db, "insert" | "delete" | "update" | "select">;
 

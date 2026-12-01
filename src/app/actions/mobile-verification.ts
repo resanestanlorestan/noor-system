@@ -1,12 +1,15 @@
 "use server";
 
+// الحاقیهٔ ۲.۲۹.۰ — بهینه‌سازی جریان تأیید موبایل: کوکی نشست معلق (ادامهٔ
+// ثبت‌نام پس از خروج موقت)، اکشن انصراف برای شروع با شمارهٔ دیگر و ارسال
+// دوبارهٔ کد با خط WebOTP برای تشخیص خودکار پیامک.
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { pendingMobileVerifications, users } from "@/db/schema";
 import { audit, clearFailures, createSession, isThrottled, recordFailure, throttleKey } from "@/lib/auth";
-import { consumeMobileCode, resolvePendingVerificationToken } from "@/lib/mobile-verification";
-import { deliverOutbox, queueTemplateSms, smsReady } from "@/lib/messaging";
+import { clearPendingVerificationCookie, consumeMobileCode, resolvePendingVerificationToken } from "@/lib/mobile-verification";
+import { deliverOutbox, queueMobileVerificationSms, smsReady } from "@/lib/messaging";
 import { issueMobileVerification, pendingMobileCodeRecentlyIssued } from "@/lib/mobile-verification";
 import type { ActionState } from "@/lib/action-state";
 
@@ -38,6 +41,8 @@ export async function verifyRegistrationMobileAction(_state: ActionState, data: 
   await clearFailures(key);
   await db.update(users).set({ active: true, mobileVerifiedAt: new Date() }).where(eq(users.id, userId));
   await audit(userId, "mobile_verified", "user", userId);
+  // الحاقیهٔ ۲.۲۹.۰ — تأیید موفق: کوکی نشست معلق دیگر لازم نیست.
+  await clearPendingVerificationCookie();
   await createSession(userId);
   redirect("/dashboard?welcome=1");
 }
@@ -54,9 +59,23 @@ export async function resendRegistrationMobileAction(_state: ActionState, data: 
   }
   await db.transaction(async (tx) => {
     const code = await issueMobileVerification(tx, user.id, user.phone!);
-    await queueTemplateSms(tx, user.phone!, "mobile_verification", { code, app: "سامانه جامع فعالان قرآنی" }, { userId: user.id });
+    await queueMobileVerificationSms(tx, user.phone!, code, { userId: user.id });
   });
   void deliverOutbox();
   await audit(userId, "mobile_code_resent", "user", userId);
   return { token, success: "کد تأیید جدید پیامک شد." };
+}
+
+/** الحاقیهٔ ۲.۲۹.۰ — انصراف از نشست تأیید معلق: نشست سمت سرور باطل و کوکی پاک
+ *  می‌شود تا کاربر با شمارهٔ دیگر از فرم تازه ثبت‌نام کند. حسابِ نیمه‌کاره
+ *  غیرفعال باقی می‌ماند و با مسیر «ورودِ حساب در انتظار» قابل ادامه است. */
+export async function cancelPendingRegistrationAction(_state: ActionState, data: FormData): Promise<ActionState> {
+  const token = field(data, "token");
+  const userId = await resolvePendingVerificationToken(token);
+  if (userId) {
+    await db.delete(pendingMobileVerifications).where(eq(pendingMobileVerifications.userId, userId));
+    await audit(userId, "register_pending_cancelled", "user", userId);
+  }
+  await clearPendingVerificationCookie();
+  redirect("/register");
 }

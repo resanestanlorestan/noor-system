@@ -6,6 +6,7 @@ import { notificationRows } from "@/lib/workflow-utils";
 import { decryptSecret } from "@/lib/local-secrets";
 import { type SmsCategory } from "@/lib/sms-templates";
 import { resolveSmsTemplate } from "@/lib/sms-admin";
+import { originUrl } from "@/lib/request-url";
 
 export type OutboxChannel = "email" | "sms";
 export type OutboxStatus = "queued" | "sent" | "failed" | "local";
@@ -173,6 +174,29 @@ export function mobileVerificationSms(code: string) {
   return {
     body: `کد تأیید ثبت‌نام شما در سامانه جامع فعالان قرآنی: ${code}\nاعتبار این کد ۱۰ دقیقه است؛ آن را در اختیار هیچ‌کس قرار ندهید.`,
   };
+}
+
+/** الحاقیهٔ ۲.۲۹.۰ — تضمین خط WebOTP در متن نهایی پیامک (خالص و قابل آزمون):
+ *  اگر متنِ قالب (پیش‌فرض یا ویرایش‌شدهٔ دیتابیس) همان خط را از متغیر
+ *  {{webotp}} آورده باشد تغییری نمی‌کند؛ وگرنه خط به انتها افزوده می‌شود. */
+export function ensureWebotpLine(body: string, webotp: string): string {
+  return body.includes(webotp) ? body : `${body}\n${webotp}`;
+}
+
+/** الحاقیهٔ ۲.۲۹.۰ — پیامک کد تأیید موبایل با خط WebOTP: قالب رجیستری/دیتابیس
+ *  رندر می‌شود و اگر خط «@دامنه #کد» (فرمت رسمی WebOTP برای تشخیص و ورود خودکار
+ *  کد در کروم اندروید) در متن نباشد، به انتهای آن افزوده می‌شود — تا قالبِ
+ *  ویرایش‌شدهٔ پنل مدیریت هم تشخیص خودکار را از دست ندهد. دامنه از هدرهای همان
+ *  درخواست می‌آید تا با اوریجین صفحهٔ مصرف‌کننده دقیقاً یکی باشد؛ خارج از
+ *  درخواست (آزمون‌ها) بدون خط WebOTP ارسال می‌شود و به جریان آسیبی نمی‌زند. */
+export async function queueMobileVerificationSms(tx: QueueContext, phone: string, code: string, options?: { userId?: string | null; applicationId?: string | null }) {
+  let host = "";
+  try { host = new URL(await originUrl()).host; } catch { /* خارج از درخواست (آزمون) */ }
+  const webotp = host ? `@${host} #${code}` : "";
+  const template = await resolveSmsTemplate("mobile_verification", { code, app: "سامانه جامع فعالان قرآنی", webotp });
+  if (!template) return;
+  const body = webotp ? ensureWebotpLine(template.body, webotp) : template.body;
+  await queueSms(tx, phone, body, { ...options, category: template.category, templateKey: template.key });
 }
 
 /** Password-reset OTP body (مرحله دوم) — same readability rules as the registration code. */

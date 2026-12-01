@@ -8,8 +8,8 @@ import { auditLogs, users } from "@/db/schema";
 import { audit, clearFailures, createSession, endSession, getCurrentUser, hashPassword, isThrottled, recordFailure, throttleKey, verifyPassword } from "@/lib/auth";
 import { bootstrapCode, digest } from "@/lib/local-secrets";
 import { issueEmailVerificationToken } from "@/lib/email-tokens";
-import { issueMobileVerification, issuePendingVerificationToken, pendingMobileCodeRecentlyIssued } from "@/lib/mobile-verification";
-import { normalizeIranMobile, deliverOutbox, emailVerificationEmail, queueEmail, queueTemplateSms, smsReady } from "@/lib/messaging";
+import { issueMobileVerification, issuePendingVerificationToken, pendingMobileCodeRecentlyIssued, setPendingVerificationCookie } from "@/lib/mobile-verification";
+import { normalizeIranMobile, deliverOutbox, emailVerificationEmail, queueEmail, queueMobileVerificationSms, smsReady } from "@/lib/messaging";
 import { validIranMobile, validEmailFormat, validPasswordFormat, PASSWORD_POLICY_ERROR } from "@/lib/validation";
 import { originUrl } from "@/lib/request-url";
 import { normalizeText } from "@/lib/format";
@@ -55,11 +55,13 @@ export async function loginAction(_state: ActionState, data: FormData): Promise<
       const token = await db.transaction(async (tx) => {
         if (!(await pendingMobileCodeRecentlyIssued(user.id))) {
           const code = await issueMobileVerification(tx, user.id, user.phone!);
-          await queueTemplateSms(tx, user.phone!, "mobile_verification", { code, app: "سامانه جامع فعالان قرآنی" }, { userId: user.id });
+          await queueMobileVerificationSms(tx, user.phone!, code, { userId: user.id });
         }
         return issuePendingVerificationToken(tx, user.id);
       });
       void deliverOutbox(); await audit(user.id, "login_pending_verification", "session");
+      // الحاقیهٔ ۲.۲۹.۰ — کوکی نشست معلق: برگشت کاربر به /register به همان گام تأیید می‌رسد.
+      await setPendingVerificationCookie(token);
       redirect(`/register/verify/${token}`);
     }
     await recordFailure(key); await audit(user.id, "login_failed", "session");
@@ -131,11 +133,14 @@ export async function registerAction(_state: ActionState, data: FormData): Promi
   if (otpRequired) {
     const pendingToken = await db.transaction(async (tx) => {
       const code = await issueMobileVerification(tx, userId, mobile);
-      await queueTemplateSms(tx, mobile, "mobile_verification", { code, app: "سامانه جامع فعالان قرآنی" }, { userId });
+      await queueMobileVerificationSms(tx, mobile, code, { userId });
       if (email) await queueEmailVerification(tx);
       return issuePendingVerificationToken(tx, userId);
     });
     void deliverOutbox();
+    // الحاقیهٔ ۲.۲۹.۰ — کوکی نشست معلق: خروج موقت برای دیدن پیامک، ثبت‌نام را
+    // از ابتدا نمی‌برد؛ برگشت به /register مستقیم به گام تأیید می‌رسد.
+    await setPendingVerificationCookie(pendingToken);
     redirect(`/register/verify/${pendingToken}`);
   }
   await createSession(userId);

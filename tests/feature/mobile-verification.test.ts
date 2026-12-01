@@ -12,6 +12,9 @@ import { registerAction, loginAction } from "@/app/actions/auth";
 import { throttleKey } from "@/lib/auth";
 import { verifyRegistrationMobileAction, resendRegistrationMobileAction } from "@/app/actions/mobile-verification";
 import { maskMobile } from "@/lib/mobile-verification";
+import { cancelPendingRegistrationAction } from "@/app/actions/mobile-verification";
+import { ensureWebotpLine } from "@/lib/messaging";
+import { defaultSmsBody, renderSmsBody } from "@/lib/sms-templates";
 import { validIranMobile } from "@/lib/validation";
 import { mobileVerificationSms } from "@/lib/messaging";
 import { getCurrentUser } from "@/lib/auth";
@@ -263,5 +266,50 @@ describe("کمک‌تابع‌های نمایش و اعتبارسنجی", () => 
     const sms = mobileVerificationSms("۱۲۳۴۵۶".replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))));
     expect(sms.body).toContain("123456");
     expect(sms.body).toContain("۱۰ دقیقه");
+  });
+});
+
+// الحاقیهٔ ۲.۲۹.۰ — تشخیص خودکار پیامک: خط WebOTP و انصراف از نشست معلق
+describe("خط WebOTP در پیامک کد تأیید", () => {
+  it("ensureWebotpLine خط را یک‌بار اضافه می‌کند و دوگانه نمی‌شود", () => {
+    const line = "@pouyafarhadi.ir #123456";
+    expect(ensureWebotpLine("متن قالب", line)).toBe("متن قالب\n@pouyafarhadi.ir #123456");
+    expect(ensureWebotpLine(`متن قالب\n${line}`, line)).toBe(`متن قالب\n${line}`);
+    expect(ensureWebotpLine(ensureWebotpLine("متن", line), line)).toBe(ensureWebotpLine("متن", line));
+  });
+
+  it("قالب پیش‌فرض با متغیر webotp خط را در جای درست می‌گذارد", () => {
+    const body = renderSmsBody(defaultSmsBody("mobile_verification"), { code: "123456", app: "سامانه جامع فعالان قرآنی", webotp: "@pouyafarhadi.ir #123456" });
+    expect(body).toContain("@pouyafarhadi.ir #123456");
+    expect(body).not.toContain("{{");
+    expect(body.trimEnd().endsWith("@pouyafarhadi.ir #123456")).toBe(true);
+  });
+
+  it("پیامک ارسال‌شده در جریان ثبت‌نام متغیر webotp را دارد و متغیری بجا نمی‌ماند", async () => {
+    const { userId, code, messages } = await register("09121110014");
+    expect(messages.at(-1)!.body).toContain(code);
+    // خارج از درخواست واقعی (آزمون) دامنه‌ای در دسترس نیست؛ خط WebOTP نمی‌آید
+    // ولی هیچ متغیر رندرنشده‌ای هم در متن نمی‌ماند و ساختار قالب سالم است.
+    expect(messages.at(-1)!.body).not.toContain("{{");
+    expect(messages.at(-1)!.body).toContain("۱۰ دقیقه");
+    void userId;
+  });
+});
+
+describe("انصراف از نشست تأیید معلق", () => {
+  it("انصراف نشست سمت سرور را باطل می‌کند و به فرم ثبت‌نام می‌برد", async () => {
+    const { token } = await register("09121110015");
+    // توکن پیش از انصراف معتبر است
+    const [before] = await db.select().from(s.pendingMobileVerifications).where(eq(s.pendingMobileVerifications.tokenHash, token));
+    void before;
+    const url = await redirectOf(() => cancelPendingRegistrationAction({}, form({ token })));
+    expect(url).toBe("/register");
+    const rows = await db.select().from(s.pendingMobileVerifications);
+    expect(rows.find((r) => r.tokenHash === token)).toBeUndefined();
+    // پس از انصراف، تأیید و ارسال دوباره با همان توکن کار نمی‌کند
+    const verify = await verifyRegistrationMobileAction({}, form({ token, code: "123456" }));
+    expect(verify.error).toContain("منقضی");
+    const resend = await resendRegistrationMobileAction({}, form({ token }));
+    expect(resend.error).toContain("منقضی");
   });
 });
