@@ -91,7 +91,8 @@ try {{
     sort($parts);
     $out = @fopen($ZIP, 'wb');
     if (!$out) throw new Exception('zip write fail');
-    foreach ($parts as $p) {{ $c = @file_get_contents($p); if ($c === false) throw new Exception('part read fail'); $raw = base64_decode($c, true); if ($raw === false) throw new Exception('part b64 fail'); fwrite($out, $raw); @unlink($p); }}
+    $report = [];
+    foreach ($parts as $p) {{ $c = @file_get_contents($p); if ($c === false) throw new Exception('part read fail'); $report[basename($p)] = strlen($c) . ':' . md5($c); $raw = base64_decode(preg_replace('/\\s+/', '', $c), true); if ($raw === false) throw new Exception('part b64 fail: ' . basename($p)); fwrite($out, $raw); @unlink($p); }}
     fclose($out);
     foreach ((glob($H . '/noor-part-*.b64.txt') ?: []) as $p) @unlink($p);
     foreach (['2210', '2220', '2230', '2240', '2250', '2260', '2270', '2280'] as $v) @unlink($H . '/noor-patch-' . $v . '.zip');
@@ -136,7 +137,7 @@ try {{
     // messaging.ts در این پچ نیست (خالی‌پذیر) و رگرسیونش روی گیت دیسک سنجیده می‌شود.
     $o['zip_messaging_strip'] = $msg2 === '' ? true : strpos($msg2, 'stripWebotpLine') !== false;
     $aut2 = (string)$zip->getFromName('noor-system/src/lib/auth.ts');
-    $o['zip_auth_otp_gate'] = $aut2 !== '' && strpos($aut2, 'verifyLoginOtpAction') !== false && strpos($aut2, 'mfaRequiredForAccount') === false;
+    $o['zip_auth_otp_gate'] = $aut2 !== '' && strpos($aut2, 'mfaRequiredForAccount') === false && strpos($aut2, 'allowPendingMfa') === false;
     $act2 = (string)$zip->getFromName('noor-system/src/app/actions/auth.ts');
     $o['zip_login_otp'] = $act2 !== '' && strpos($act2, 'login_otp_sent') !== false && strpos($act2, 'verifyLoginOtpAction') !== false && strpos($act2, 'mfa_enrollment_started') === false;
     $req2 = (string)$zip->getFromName('noor-system/src/lib/request-url.ts');
@@ -180,10 +181,17 @@ try {{
     // پچ تفاوتی‌محور است: فایل‌های ۲.۲۹/۲.۲۸ تغییرنیافته در پچ نیستند؛ گیت zip فقط
     // مدخل‌های تضمینیِ همین پچ (۲.۳۰.۰) را سخت می‌گیرد و بقیه به گیت‌های دیسک واگذار می‌شود.
     $emptyPatch = $zip->numFiles <= 2; // دیسک از قبل هم‌ارز اسلیم است (استخراج تلاش قبلی)
-    if (!$emptyPatch && !($o['zip_messaging_strip'] && $o['zip_auth_mfa_gate'] && $o['zip_login_enroll'] && $o['zip_host_allowlist'] && $o['zip_class_idor'] && $o['zip_mgmt_scope'] && $o['zip_build_id'] && $o['zip_standalone_version'] === '{VERSION}' && $o['zip_top_version'] === '{VERSION}')) throw new Exception('patch gate fail');
+    if (!$emptyPatch && !($o['zip_messaging_strip'] && $o['zip_auth_otp_gate'] && $o['zip_login_otp'] && $o['zip_build_id'] && $o['zip_standalone_version'] === '{VERSION}' && $o['zip_top_version'] === '{VERSION}')) throw new Exception('patch gate fail');
     if (!$zip->extractTo($H)) throw new Exception('extract fail');
     $zip->close();
     clearstatcache();
+    // الحاقیهٔ 2.32.0 — پچ تفاوتی حذف ندارد: صفحهٔ برداشته‌شدهٔ mfa-setup و بقایای
+    // روت آن (.next) باید همین‌جا از هاست پاک شود تا گیت دیسکی حذف صفحه بگذرد.
+    function rrm2320($d) {{ if (!is_dir($d)) return; foreach ((array)@scandir($d) as $f) {{ if ($f === '.' || $f === '..') continue; $pp = $d . '/' . $f; is_dir($pp) ? rrm2320($pp) : @unlink($pp); }} @rmdir($d); }}
+    rrm2320($APP . '/src/app/mfa-setup');
+    rrm2320($APP . '/.next/server/app/mfa-setup');
+    rrm2320($APP . '/.next/standalone/.next/server/app/mfa-setup');
+    $o['mfa_setup_removed'] = !is_file($APP . '/src/app/mfa-setup/page.tsx');
     // الحاقیهٔ 2.32.0 — مایگریشن 0035 پیش از ری‌استارت؛ node از /proc فرایند
     // جاری next-server resolوشه می‌شود (تطبیق پیشوندی comm)
     $node = null;
@@ -219,7 +227,7 @@ try {{
     $o['disk_migrate_0035_sql'] = is_file($APP . '/drizzle/0035-event-teacher-name.sql') && strpos((string)@file_get_contents($APP . '/drizzle/0035-event-teacher-name.sql'), 'teacher_name') !== false;
     $o['disk_migrate_0035_js'] = is_file($APP . '/host-migrate-2301.js') || is_file($APP . '/host-migrate-2320.js');
     $o['disk_messaging_strip'] = strpos((string)@file_get_contents($APP . '/src/lib/messaging.ts'), 'stripWebotpLine') !== false && strpos((string)@file_get_contents($APP . '/src/lib/messaging.ts'), 'isWebotpRejection') !== false;
-    $o['disk_auth_otp_gate'] = strpos((string)@file_get_contents($APP . '/src/lib/auth.ts'), 'mfa-setup') === false && strpos((string)@file_get_contents($APP . '/src/app/actions/auth.ts'), 'verifyLoginOtpAction') !== false;
+    $o['disk_auth_otp_gate'] = strpos((string)@file_get_contents($APP . '/src/lib/auth.ts'), 'mfaRequiredForAccount') === false && strpos((string)@file_get_contents($APP . '/src/app/actions/auth.ts'), 'verifyLoginOtpAction') !== false;
     $o['disk_login_otp'] = strpos((string)@file_get_contents($APP . '/src/lib/messaging.ts'), 'queueLoginOtpSms') !== false && !is_file($APP . '/src/app/mfa-setup/page.tsx');
     $o['disk_host_allowlist'] = strpos((string)@file_get_contents($APP . '/src/lib/request-url.ts'), 'APP_ALLOWED_HOSTS') !== false;
     $o['disk_mgmt_scope'] = strpos((string)@file_get_contents($APP . '/src/app/actions/management.ts'), 'staffTargetScope') !== false;
@@ -274,7 +282,7 @@ try {{
     $o['ok'] = ($o['disk_build_id'] === '{BUILD_ID}' && $o['disk_top_version'] === '{VERSION}'
         && $o['disk_standalone_version'] === '{VERSION}' && $o['env_intact'] > 0
         && $o['migrate_ok']
-        && $o['disk_migrate_0034_sql'] && $o['disk_migrate_0035_sql'] && $o['disk_migrate_0035_js'] && $o['disk_schema_staff'] && $o['disk_attach_action'] && $o['disk_attach_page'] && $o['disk_attach_form'] && $o['disk_scope_hybrid'] && $o['disk_schema_teacher'] && $o['disk_event_page_teacher'] && $o['disk_messaging_strip'] && $o['disk_auth_mfa_gate'] && $o['disk_login_enroll'] && $o['disk_host_allowlist'] && $o['disk_mgmt_scope']
+        && $o['disk_migrate_0034_sql'] && $o['disk_migrate_0035_sql'] && $o['disk_migrate_0035_js'] && $o['disk_schema_staff'] && $o['disk_attach_action'] && $o['disk_attach_page'] && $o['disk_attach_form'] && $o['disk_scope_hybrid'] && $o['disk_schema_teacher'] && $o['disk_event_page_teacher'] && $o['disk_messaging_strip'] && $o['disk_auth_otp_gate'] && $o['disk_login_otp'] && $o['mfa_setup_removed'] && $o['disk_host_allowlist'] && $o['disk_mgmt_scope']
         && $o['disk_auth_form_preserve'] && $o['disk_auth_field_markers'] && $o['disk_action_state_field'] && $o['disk_css_field_error']
         && $o['disk_manager_sync'] && $o['disk_forms_key'] && $o['disk_steps_key']
         && $o['disk_detail_editor_new'] && $o['disk_detail_editor_old'] && $o['disk_css_new']
@@ -289,6 +297,7 @@ try {{
         && $o['disk_detail_meta']
         && $o['disk_export_model'] && $o['disk_detail_export'] && $o['disk_detail_button']);
 }} catch (Throwable $e) {{ $o['error'] = $e->getMessage(); }}
+$o['parts'] = $report ?? null;
 // پاک‌سازی بی‌قیدوشرط بعد از تلاش؛ هیچ چک به نتیجهٔ پاک‌سازی وابسته نیست
 foreach ((glob($H . '/noor-patch-part-*.b64.txt') ?: []) as $p) @unlink($p);
 foreach ((glob($H . '/noor-part-*.b64.txt') ?: []) as $p) @unlink($p);
